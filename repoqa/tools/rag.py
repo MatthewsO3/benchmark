@@ -27,6 +27,7 @@ from langchain_core.tools import tool
 
 from .. import config
 from .common import walk_repo, iter_chunks_with_lines
+from ..ladder import active_scope, active_label, scope_file_list
 
 log = logging.getLogger("repoqa.tools.rag")
 
@@ -62,13 +63,40 @@ class RagIndex:
         self._collection = None
         self._empty = False  # repo produced no chunks
 
+    def reset(self) -> None:
+        """Force the next :meth:`build` to re-resolve (e.g. after a scope change).
+
+        The collection is keyed on the active scope's label/files, so rebuilding
+        picks up a different rung's file set rather than reusing the previous
+        rung's collection within the same process.
+        """
+        self._ready = False
+        self._collection = None
+        self._empty = False
+
+    def _source_paths(self, repo: str):
+        """Return the source files to index/fingerprint, honoring ladder scope.
+
+        When a rung scope is active, index EXACTLY the rung's files so RAG sees
+        the same ladder as the lexical tools (otherwise it would embed and
+        search the whole kernel at every rung, giving it no ladder at all). With
+        no scope active, walk the whole repo as before.
+
+        :param repo: Root directory of the target repo.
+        :return: An iterable of source file paths.
+        """
+        if active_scope() is not None:
+            return scope_file_list()
+        return walk_repo(repo)
+
     def _fingerprint(self, repo: str) -> str:
         """Compute a cache key from the embed model, chunking params and sources.
 
-        The digest folds in the chunking parameters (max chars / overlap) in
-        addition to the model and each file's (path, size, mtime). Changing the
-        chunk size therefore yields a new collection rather than reusing an
-        index cut at the old size.
+        The digest folds in the chunking parameters (max chars / overlap) and
+        the active ladder scope in addition to the model and each file's (path,
+        size, mtime). Changing the chunk size, or the rung scope, therefore
+        yields a new collection rather than reusing an index built for a
+        different size or a different (e.g. whole-kernel) file set.
 
         :param repo: Root directory of the target repo.
         :return: A short hex digest.
@@ -81,7 +109,14 @@ class RagIndex:
         # index built at the previous size.
         digest.update(f"chunk={config.CHUNK_MAX_CHARS}:"
                       f"{config.CHUNK_OVERLAP_LINES}".encode())
-        for path in sorted(walk_repo(repo)):
+        # Fold the active ladder scope into the key so each rung gets its own
+        # collection rather than colliding with a whole-repo (or other-rung) one.
+        label = active_label()
+        if label:
+            digest.update(f"scope={label}".encode())
+        source_paths = (scope_file_list() if active_scope() is not None
+                        else sorted(walk_repo(repo)))
+        for path in source_paths:
             try:
                 stat = os.stat(path)
             except OSError:
@@ -136,10 +171,35 @@ class RagIndex:
             device = self._resolve_device()
             log.info("RAG: loading embed model %s on %s (first run downloads it)...",
                      config.EMBED_MODEL, device)
-            self._model = SentenceTransformer(config.EMBED_MODEL, device=device)
+            kwargs = {"device": device}
+            # Some embedding models (Qwen3-Embedding, jina-code, bge-code) ship
+            # custom modeling code that SentenceTransformer must be allowed to
+            # execute; gate it on EMBED_TRUST_REMOTE_CODE so a plain model stays
+            # safe by default.
+            if config.EMBED_TRUST_REMOTE_CODE:
+                kwargs["trust_remote_code"] = True
+            self._model = SentenceTransformer(config.EMBED_MODEL, **kwargs)
             log.info("RAG: embed model ready on device=%s (batch_size=%d)",
                      device, config.EMBED_BATCH)
         return self._model
+
+    def _release_gpu_cache(self) -> None:
+        """Return PyTorch's cached-but-unused CUDA memory to the GPU.
+
+        After the index build runs large ``EMBED_BATCH`` batches, PyTorch's
+        caching allocator holds the freed blocks in its pool rather than
+        releasing them, so the process keeps several GB resident for the whole
+        question phase even though query embedding needs only a fraction of it.
+        ``empty_cache`` frees that pool (the model weights stay loaded, so query
+        embedding is still fast). Best-effort and a no-op on CPU / if torch is
+        unavailable; it never affects the built index or the vectors.
+        """
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _embed(self, texts):
         """Embed a list of texts into normalized float vectors.
@@ -206,13 +266,15 @@ class RagIndex:
                 config.CHUNK_MAX_CHARS, limit)
 
     def _iter_repo_chunks(self, repo):
-        """Yield ``(path, text, start_line, end_line)`` for every chunk in ``repo``.
+        """Yield ``(path, text, start_line, end_line)`` for every chunk in scope.
 
         Streams file by file so the whole corpus of chunk texts is never held in
         memory at once — only the current span's worth is retained by
-        :meth:`build`. Important on a repo the size of the Linux kernel.
+        :meth:`build`. Important on a repo the size of the Linux kernel. Honors
+        the active ladder scope (only the rung's files are chunked when a scope
+        is set), so RAG indexes the same file set as the lexical tools.
         """
-        for path in walk_repo(repo):
+        for path in self._source_paths(repo):
             try:
                 with open(path, encoding="utf-8", errors="ignore") as handle:
                     content = handle.read()
@@ -313,6 +375,15 @@ class RagIndex:
             total += len(span)
             log.info("RAG: embedded %d chunks", total)
 
+        # The build just ran large GPU batches (EMBED_BATCH chunks at a time);
+        # PyTorch keeps that freed memory in its caching allocator, so the
+        # process would hold several GB for the whole (hours-long) question
+        # phase even though query embedding needs only a fraction of it. Return
+        # the pooled-but-unused memory to the GPU now, dropping the resident
+        # footprint toward just the model weights. No effect on correctness or
+        # on the already-built index; only frees cached allocator blocks.
+        self._release_gpu_cache()
+
         if total == 0:
             # No source chunks. Drop the empty collection; mark empty so search
             # returns a clear status rather than rebuilding every call.
@@ -354,6 +425,11 @@ class RagIndex:
         for point in result.points:
             payload = point.payload or {}
             path = payload.get("path", "?")
+            # Relativize to the repo root so chunks read like read_file paths.
+            if path and path != "?" and os.path.isabs(path):
+                repo = os.path.abspath(config.TARGET_REPO)
+                if path == repo or path.startswith(repo + os.sep):
+                    path = os.path.relpath(path, repo)
             start = payload.get("start_line")
             end = payload.get("end_line")
             location = f"{path}:{start}-{end}" if start and end else path

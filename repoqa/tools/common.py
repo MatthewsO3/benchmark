@@ -6,19 +6,28 @@ from urllib.request import url2pathname
 
 from .. import config
 
-#: Directories skipped when scanning the target repo (VCS metadata, caches,
-#: vendored code, build artefacts) so results stay focused on first-party
-#: source. Covers both Python/JS projects and large C repos like the Linux
-#: kernel (whose build output and git metadata we never want to index).
+#: Directory *names* skipped when scanning the target repo (VCS metadata,
+#: caches, vendored code, build artefacts) so results stay focused on
+#: first-party source. These are matched against single path components by
+#: :func:`walk_repo` (and grep's ``--exclude-dir``), so every entry must be a
+#: bare directory name, NOT a path: a multi-component entry like
+#: ``include/generated`` could never match a component and was silently inert.
+#: Entries are also deliberately conservative so a legitimately-named source
+#: directory inside the target (e.g. the kernel's ``drivers/net/ipa/data``) is
+#: never pruned — hence no broad ``data`` entry here.
 EXCLUDE_DIRS = {
     # VCS / editors / generic caches
-    ".git", ".svn", ".hg", ".idea", ".vscode", ".cache", "data",
+    ".git", ".svn", ".hg", ".idea", ".vscode", ".cache",
     # python / js tooling
     ".venv", "venv", "env", "__pycache__", "node_modules",
     ".mypy_cache", ".ruff_cache", ".pytest_cache", "dist", "build",
     "site-packages",
-    # kernel / C build output (harmless if absent)
-    ".tmp_versions", "include/generated", "include/config",
+    # kernel / C build output (harmless if absent). These are matched as the
+    # LAST path component only; the kernel's generated headers live under
+    # components literally named ``generated``/``config``, which we prune by
+    # name here (so e.g. ``include/generated`` and ``arch/*/include/generated``
+    # are both skipped) without using a path as the entry.
+    ".tmp_versions", "generated",
 }
 
 
@@ -63,6 +72,69 @@ def uri_to_path(uri: str) -> str:
         return uri
     parsed = urlparse(uri)
     return url2pathname(unquote(parsed.path))
+
+
+def relativize_paths(text: str, root: str) -> str:
+    """Rewrite leading absolute ``root/`` prefixes in each line to relative paths.
+
+    Lexical tools (grep/ripgrep) emit ``<abs path>:<line>:<text>`` lines whose
+    absolute prefix (e.g. ``/home/.../linux-7.2.9/``) is ~40 characters of pure
+    noise that both wastes the output budget and leaks the absolute checkout
+    location. Stripping the ``root`` prefix makes each line start at the
+    repo-relative path (``fs/open.c:123:...``), matching what ``read_file``
+    prints and accepts.
+
+    :param text: The tool output (one match per line).
+    :param root: The absolute root to strip from the front of each line.
+    :return: The output with ``root/`` prefixes removed.
+    """
+    if not text or not root:
+        return text
+    root = os.path.abspath(root)
+    prefix = root + os.sep
+    out_lines = []
+    for line in text.split("\n"):
+        if line.startswith(prefix):
+            out_lines.append(line[len(prefix):])
+        elif line.startswith(root + "/"):
+            out_lines.append(line[len(root) + 1:])
+        else:
+            out_lines.append(line)
+    return "\n".join(out_lines)
+
+
+def cap_with_notice(text: str, max_chars: int, *, total_matches: int = None) -> str:
+    """Cap ``text`` to ``max_chars`` and append a visible truncation notice.
+
+    The old behaviour silently sliced output at the cap, so the model never knew
+    results were cut (and the cut always favoured whichever files sorted first).
+    This keeps whole lines where possible and appends an explicit note so the
+    model can narrow its query rather than assume it saw everything.
+
+    :param text: The full output.
+    :param max_chars: Maximum characters of match text to keep (before the note).
+    :param total_matches: Total match count when known, for a precise
+        "N more matches" figure; otherwise the note is generic.
+    :return: The (possibly truncated) text with a trailing notice if it was cut.
+    """
+    if text is None:
+        return text
+    if len(text) <= max_chars:
+        return text
+    kept = text[:max_chars]
+    # Trim back to the last complete line so we don't cut mid-line.
+    newline = kept.rfind("\n")
+    if newline > 0:
+        kept = kept[:newline]
+    shown_lines = kept.count("\n") + 1 if kept else 0
+    if total_matches is not None:
+        remaining = max(total_matches - shown_lines, 0)
+        note = (f"\n... [truncated: output capped at {max_chars} chars; "
+                f"{remaining} more match(es) not shown — narrow your query]")
+    else:
+        note = (f"\n... [truncated: output capped at {max_chars} chars; more "
+                f"matches not shown — narrow your query]")
+    return kept + note
 
 
 #: Default chunking parameters, shared by :func:`chunk_by_lines` and

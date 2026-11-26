@@ -44,11 +44,6 @@ LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "600"))
 #: ``AGENT_MAX_ROUNDS`` in ``.env`` or the ``--max-rounds`` CLI flag.
 AGENT_MAX_ROUNDS = int(os.getenv("AGENT_MAX_ROUNDS", "40"))
 
-#: Backwards-compatible alias. The loop used to run a fixed number of rounds
-#: (``AGENT_ROUNDS``); it is now open-ended, so this just seeds the safety cap
-#: when ``AGENT_MAX_ROUNDS`` is not set explicitly.
-AGENT_ROUNDS = int(os.getenv("AGENT_ROUNDS", str(AGENT_MAX_ROUNDS)))
-
 # -- Output token caps --------------------------------------------------------
 
 #: Cap on *generated* tokens per call. This never limits the input/context fed
@@ -59,8 +54,23 @@ AGENT_ROUNDS = int(os.getenv("AGENT_ROUNDS", str(AGENT_MAX_ROUNDS)))
 #: Set generously; raise via ``.env`` if you ever see truncated output.
 AGENT_MAX_TOKENS = int(os.getenv("AGENT_MAX_TOKENS", "4096"))
 #: Cap for the answerer call, which only needs a single ``yes``/``no`` word
-#: (kept well above that to tolerate a verbose/non-compliant model).
-ANSWERER_MAX_TOKENS = int(os.getenv("ANSWERER_MAX_TOKENS", "512"))
+#: (kept well above that to tolerate a verbose/non-compliant model). The
+#: answerer runs with thinking DISABLED (see :data:`ANSWERER_ENABLE_THINKING`),
+#: so it never spends the whole budget inside a ``<think>`` block and returns a
+#: blank answer; the cap only needs to cover the single word plus any stray
+#: wrapper text. Raised from the old 512 as a safety margin.
+ANSWERER_MAX_TOKENS = int(os.getenv("ANSWERER_MAX_TOKENS", "2048"))
+
+#: Whether the answerer may emit a chain-of-thought. The answerer only has to
+#: output one ``yes``/``no`` word from context already gathered, so thinking is
+#: pure overhead: a reasoning model (e.g. Qwen3) can spend its entire output
+#: budget inside an unterminated ``<think>`` block and return nothing, which is
+#: then scored as a (wrong) blank answer. Disabled by default. On vLLM this is
+#: forwarded as ``chat_template_kwargs={"enable_thinking": False}``; set
+#: ``ANSWERER_ENABLE_THINKING=1`` to re-enable if a backend needs it.
+ANSWERER_ENABLE_THINKING = os.getenv("ANSWERER_ENABLE_THINKING", "0").lower() in (
+    "1", "true", "yes", "on"
+)
 
 # -- Target repository --------------------------------------------------------
 
@@ -104,6 +114,15 @@ CACHE_MODE = os.getenv("CACHE_MODE", "on").lower()
 
 #: Sentence-transformers embedding model used by the RAG tool.
 EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+
+#: Whether to allow the embedding model to execute its own modeling code on
+#: load (``trust_remote_code``). Some models ship custom code (e.g.
+#: Qwen3-Embedding, jina code models, bge-code) and fail to load without it.
+#: Off by default to keep loading a plain HF model safe; set
+#: ``EMBED_TRUST_REMOTE_CODE=1`` in ``.env`` for a model that requires it.
+EMBED_TRUST_REMOTE_CODE = os.getenv("EMBED_TRUST_REMOTE_CODE", "0").lower() in (
+    "1", "true", "yes", "on"
+)
 
 #: Device the RAG embedding model runs on. ``"auto"`` picks CUDA when a GPU is
 #: available (falling back to CPU), which is strongly preferred for a large

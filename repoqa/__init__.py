@@ -1,8 +1,9 @@
-"""Single-round repository Q&A benchmark.
+"""Repository Q&A benchmark (open agent loop).
 
-Compares three retrieval tools (grep, LSP, RAG) head-to-head on yes/no
-questions about a target code repository, measuring accuracy, token usage and
-latency. See :mod:`repoqa.benchmark` for the entry point.
+Compares retrieval tools (grep, indexed ripgrep, LSP, RAG, shell) head-to-head
+on yes/no questions about a target code repository, measuring accuracy (overall
+and balanced), token usage, cost and latency across an open tool-call loop. See
+:mod:`repoqa.benchmark` for the entry point.
 """
 import logging
 

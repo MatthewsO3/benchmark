@@ -13,11 +13,12 @@ as a last-resort fallback only when GNU ``grep`` is not installed.
 """
 import re
 import subprocess
+import os
 
 from langchain_core.tools import tool
 
 from .. import config
-from .common import EXCLUDE_DIRS, walk_repo
+from .common import EXCLUDE_DIRS, walk_repo, relativize_paths, cap_with_notice
 from ..ladder import active_scope, scope_file_list
 
 #: Maximum characters of output returned to the model.
@@ -35,7 +36,8 @@ def _gnu_grep_scoped(pattern: str, files: list):
     When a rung scope is active the search must be confined to exactly the
     rung's files — never the whole tree — so out-of-scope subsystems are
     invisible. Paths are passed explicitly (chunked to bound argv length) and
-    grep performs no directory traversal.
+    grep performs no directory traversal. Output is relativized to the repo root
+    and capped with an explicit truncation notice.
 
     :param pattern: The regex/text pattern to search for.
     :param files: The in-scope file paths to search.
@@ -59,11 +61,15 @@ def _gnu_grep_scoped(pattern: str, files: list):
             continue
         if completed.stdout:
             collected.append(completed.stdout)
-        if sum(len(c) for c in collected) >= _MAX_OUTPUT_CHARS:
+        # Collect a generous margin beyond the cap so the match count stays
+        # meaningful, then cap once with a notice below.
+        if sum(len(c) for c in collected) >= _MAX_OUTPUT_CHARS * 4:
             break
     if not collected:
         return f"grep error: {error}" if error else "no matches"
-    return "".join(collected)[:_MAX_OUTPUT_CHARS]
+    raw = relativize_paths("".join(collected), os.path.abspath(config.TARGET_REPO))
+    total = raw.count("\n") + 1 if raw else 0
+    return cap_with_notice(raw, _MAX_OUTPUT_CHARS, total_matches=total)
 
 
 def _gnu_grep(pattern: str, repo: str):
@@ -74,7 +80,8 @@ def _gnu_grep(pattern: str, repo: str):
     entry in :data:`EXCLUDE_DIRS`, so the search set matches the other lexical
     tool exactly. The filesystem is walked live on every call — this is the
     "online" (un-indexed) condition. Used only when NO ladder scope is active;
-    a scoped run goes through :func:`_gnu_grep_scoped`.
+    a scoped run goes through :func:`_gnu_grep_scoped`. Output is relativized to
+    ``repo`` and capped with an explicit truncation notice.
 
     :param pattern: The regex/text pattern to search for.
     :param repo: Root directory to search.
@@ -98,7 +105,12 @@ def _gnu_grep(pattern: str, repo: str):
     except FileNotFoundError:
         return None
     if completed.returncode in (0, 1):  # 1 == "no matches", not an error
-        return (completed.stdout or "no matches")[:_MAX_OUTPUT_CHARS]
+        raw = completed.stdout or ""
+        if not raw:
+            return "no matches"
+        raw = relativize_paths(raw, os.path.abspath(repo))
+        total = raw.count("\n") + 1 if raw else 0
+        return cap_with_notice(raw, _MAX_OUTPUT_CHARS, total_matches=total)
     return f"grep error: {completed.stderr[:500]}"
 
 
@@ -127,10 +139,16 @@ def _python_scan(pattern: str, repo: str) -> str:
                     if regex.search(line):
                         hits.append(f"{path}:{line_no}:{line.rstrip()}")
                         if len(hits) >= _MAX_FALLBACK_HITS:
-                            return "\n".join(hits)[:_MAX_OUTPUT_CHARS]
+                            raw = relativize_paths("\n".join(hits),
+                                                   os.path.abspath(repo))
+                            return cap_with_notice(raw, _MAX_OUTPUT_CHARS,
+                                                   total_matches=len(hits))
         except OSError:
             continue
-    return "\n".join(hits)[:_MAX_OUTPUT_CHARS] if hits else "no matches"
+    if not hits:
+        return "no matches"
+    raw = relativize_paths("\n".join(hits), os.path.abspath(repo))
+    return cap_with_notice(raw, _MAX_OUTPUT_CHARS, total_matches=len(hits))
 
 
 @tool

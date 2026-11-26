@@ -28,7 +28,7 @@ import subprocess
 from langchain_core.tools import tool
 
 from .. import config
-from .common import walk_repo
+from .common import walk_repo, relativize_paths, cap_with_notice
 from ..ladder import active_scope, active_label, scope_file_list
 
 log = logging.getLogger("repoqa.tools.rg_index")
@@ -167,10 +167,13 @@ class RgIndex:
         files = self._read_file_list()
         base = ["rg", "-n", "-i", "--no-heading", "--no-messages", "-e", pattern, "--"]
         collected = []
-        truncated = False
         error = None
         # Chunk the file list to stay well under the OS argv limit (~128K bytes
         # on Linux). 4000 kernel paths per call is comfortably within that.
+        # Collect ALL matches across chunks first (bounded by rg itself), then
+        # relativize and cap once with an explicit truncation notice — so the
+        # model is told when results were cut rather than silently losing the
+        # tail, and the absolute-path prefix no longer wastes the budget.
         for start in range(0, len(files), _FILES_PER_CALL):
             chunk = files[start:start + _FILES_PER_CALL]
             try:
@@ -185,21 +188,37 @@ class RgIndex:
             out = completed.stdout.decode("utf-8", "replace")
             if out:
                 collected.append(out)
-            joined_len = sum(len(c) for c in collected)
-            if joined_len >= _MAX_OUTPUT_CHARS:
-                truncated = True
+            # Stop collecting once we clearly have more than enough to fill the
+            # cap (keep a generous margin so the match count stays meaningful).
+            if sum(len(c) for c in collected) >= _MAX_OUTPUT_CHARS * 4:
                 break
 
         if not collected:
             return f"rg_index error: {error}" if error else "no matches"
-        result = "".join(collected)[:_MAX_OUTPUT_CHARS]
-        if truncated and len(result) >= _MAX_OUTPUT_CHARS:
-            result = result[:_MAX_OUTPUT_CHARS]
-        return result
+        raw = "".join(collected)
+        # Relativize to the active search root (scope view when scoped, else the
+        # repo) so lines read ``fs/open.c:123:...`` like read_file expects.
+        root = _search_root()
+        raw = relativize_paths(raw, root)
+        total_matches = raw.count("\n") + 1 if raw else 0
+        return cap_with_notice(raw, _MAX_OUTPUT_CHARS, total_matches=total_matches)
 
 
 #: Shared index instance used by the tool and warmup.
 rg_index = RgIndex()
+
+
+def _search_root() -> str:
+    """Return the root that lexical match paths are made relative to.
+
+    The indexed file list stores canonical paths UNDER the real repo (scope
+    membership uses realpaths), so matches are relativized against the repo
+    root regardless of any scope-view directory the shell uses.
+
+    :return: Absolute repo root.
+    """
+    import os
+    return os.path.abspath(config.TARGET_REPO)
 
 
 @tool

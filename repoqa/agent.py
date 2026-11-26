@@ -1,10 +1,12 @@
-"""The two-call benchmark loop for a single question.
+"""The agent loop + answerer for a single question.
 
-Phase 1 (agent): the model is forced to call exactly one tool, and its
-reasoning trace is captured. Phase 2 (answerer): a fresh, tool-free call
-collapses the question + reasoning + tool output into one ``yes``/``no`` word.
-Keeping the tool as the only variable makes accuracy differences attributable
-to the tool rather than to multi-step reasoning.
+Phase 1 (agent): an OPEN tool-call loop. Each round the model may call the
+single tool under test (or the shared ``read_file``) and its reasoning and
+written report are captured; it keeps going until it stops emitting tool calls,
+bounded only by a safety cap. Phase 2 (answerer): a fresh, tool-free call
+collapses the question + reasoning + report + tool output into one ``yes``/``no``
+word. Keeping the search tool as the only variable makes accuracy differences
+attributable to the tool rather than to multi-step reasoning.
 """
 import re
 import time
@@ -22,22 +24,42 @@ from .tools import get_tool, get_secondary_tools
 log = logging.getLogger("repoqa.agent")
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+#: An UNTERMINATED think block: ``<think>`` with no closing ``</think>`` (the
+#: model hit its token cap mid-thought). Everything from the opener to the end
+#: of the string is reasoning, not an answer, and must be stripped — otherwise
+#: ``normalize_answer`` would pick up a stray "yes"/"no" from inside the
+#: chain-of-thought and mis-score it.
+_OPEN_THINK_RE = re.compile(r"<think>.*\Z", re.DOTALL | re.IGNORECASE)
 _YES_NO_RE = re.compile(r"\b(yes|no)\b", re.IGNORECASE)
 _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
+
+#: Sentinel answer for a response that carried no usable yes/no verdict (e.g.
+#: the model spent its whole budget thinking and emitted nothing, or only a
+#: reasoning block). Scored as its own "invalid" bucket, never as a wrong "no".
+INVALID_ANSWER = ""
 
 
 def normalize_answer(text: str) -> str:
     """Reduce raw model output to a single lowercase word.
 
-    Strips ``<think>`` reasoning blocks, then prefers an explicit ``yes``/``no``;
-    otherwise falls back to the first word-like token.
+    Strips both complete ``<think>...</think>`` blocks AND an unterminated
+    trailing ``<think>`` block (the model hit its cap mid-thought — otherwise a
+    "yes"/"no" buried in the reasoning would be mistaken for the verdict), then
+    prefers an explicit ``yes``/``no``; otherwise falls back to the first
+    word-like token. Returns ``""`` when nothing usable remains (a blank/invalid
+    answer, scored separately rather than as a wrong "no").
 
     :param text: Raw model output.
-    :return: A single lowercase word (may be empty).
+    :return: A single lowercase word, or ``""`` if the output was blank/only
+        reasoning.
     """
     if not text:
         return ""
     text = _THINK_RE.sub("", text)
+    # Drop a dangling, never-closed <think> block (truncated reasoning).
+    text = _OPEN_THINK_RE.sub("", text)
+    if not text.strip():
+        return ""
     match = _YES_NO_RE.search(text)
     if match:
         return match.group(1).lower()
@@ -54,6 +76,7 @@ class QuestionResult:
     :param cache_mode: The active cache mode.
     :param answer: The normalized one-word answer.
     :param reasoning: The agent's reasoning trace.
+    :param report: The agent's written report (message content) across rounds.
     :param tool_output: The raw tool output.
     :param usage: Combined token/cost accounting for both calls.
     :param latency_s: Wall-clock time for both calls, in seconds.
@@ -61,6 +84,9 @@ class QuestionResult:
         stops on its own when it has enough evidence; the open loop is only
         bounded by ``max_rounds`` as a safety cap).
     :param max_rounds: Safety cap on tool-call rounds for the open loop.
+    :param answer_invalid: ``True`` when the answerer produced no usable yes/no
+        verdict (a blank/only-reasoning output). Such a question is counted in
+        its own "invalid" bucket, never scored as a wrong "no".
     :param category: The question's category (metadata for per-category scoring;
         never shown to the model).
     :param tool_time_s: Cumulative LOCAL tool execution time across rounds, in
@@ -83,11 +109,13 @@ class QuestionResult:
     cache_mode: str
     answer: str
     reasoning: str
+    report: str
     tool_output: str
     usage: TokenUsage
     latency_s: float
     rounds_used: int = 0
     max_rounds: int = 0
+    answer_invalid: bool = False
     category: str = "uncategorized"
     tool_time_s: float = 0.0
     tool_calls: int = 0
@@ -152,6 +180,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
 
     usage = TokenUsage()
     reasoning_parts = []
+    content_parts = []  # the agent's written report/notes per round (task: forward it)
     tool_output_parts = []
     rounds_used = 0
     tool_time_s = 0.0  # cumulative LOCAL tool execution time (excludes LLM API)
@@ -177,11 +206,14 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         usage = usage + agent.usage
         if agent.reasoning:
             reasoning_parts.append(f"[round {round_no}] {agent.reasoning}")
+        if agent.content:
+            content_parts.append(f"[round {round_no}] {agent.content}")
 
         round_entry = {
             "round": round_no,
             "forced": False,
             "reasoning": agent.reasoning,
+            "content": agent.content,
             "tool_name": agent.tool_name,
             "tool_args": agent.tool_args,
             "tool_output": None,
@@ -262,10 +294,13 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
                     "stopping; proceeding to answerer", tool_name, max_rounds)
 
     reasoning = "\n\n".join(reasoning_parts)
+    report = "\n\n".join(content_parts)
     tool_output = "\n\n".join(tool_output_parts)
 
-    # Final call: tool-free answerer. All accumulated reasoning and tool output
-    # is forwarded so every round contributes to the final answer.
+    # Final call: tool-free answerer. All accumulated reasoning, the agent's
+    # written report (message content) and tool output are forwarded so every
+    # round — and the agent's own synthesis of what the source shows —
+    # contributes to the final answer.
     # CACHE INVARIANT: the stable ANSWERER_SYSTEM_PROMPT is sent as the system
     # message (the cacheable prefix); all variable content (question, reasoning,
     # tool/RAG output) is packed into this user-message context that follows it.
@@ -273,6 +308,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
     context = (
         f"QUESTION:\n{question}\n\n"
         f"AGENT REASONING:\n{reasoning or '(none)'}\n\n"
+        f"AGENT REPORT:\n{report or '(none)'}\n\n"
         f"TOOL CONTEXT:\n{tool_output or '(none)'}"
     )
     log.info("[%s] LLM call (answerer, no tools) after %d round(s)",
@@ -285,6 +321,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
     usage = usage + answerer.usage
 
     answer = normalize_answer(answerer.text)
+    answer_invalid = (answer == INVALID_ANSWER)
     latency_s = round(time.perf_counter() - start, 3)
     result = QuestionResult(
         question=question,
@@ -292,11 +329,13 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         cache_mode=cache_mode,
         answer=answer,
         reasoning=reasoning,
+        report=report,
         tool_output=tool_output,
         usage=usage,
         latency_s=latency_s,
         rounds_used=rounds_used,
         max_rounds=max_rounds,
+        answer_invalid=answer_invalid,
         category=category or "uncategorized",
         tool_time_s=round(tool_time_s, 4),
         tool_calls=tool_calls,
@@ -307,7 +346,17 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
     )
 
     # One self-contained JSONL record with everything the old text log held.
+    # A blank/invalid answer is never "correct": even if the expected value is
+    # also empty/missing, an empty==empty match would be a false positive, so
+    # correctness is forced False for an invalid answer (and the "invalid" flag
+    # records why).
     expected_norm = normalize_answer(expected) if expected is not None else None
+    if answer_invalid:
+        correct = False
+    elif expected_norm is not None:
+        correct = (answer == expected_norm)
+    else:
+        correct = None
     transcript.question_record(record={
         "id": question_id,
         "category": category or "uncategorized",
@@ -324,7 +373,8 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         "expected": expected,
         "expected_normalized": expected_norm,
         "answer": answer,
-        "correct": (answer == expected_norm) if expected_norm is not None else None,
+        "answer_invalid": answer_invalid,
+        "correct": correct,
         "prompts": {
             "agent_system": system_prompt,
             "answerer_system": answerer.system_prompt,

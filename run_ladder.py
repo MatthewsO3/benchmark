@@ -23,6 +23,13 @@ Examples::
 
     # dry run: resolve + report scope and questions, make NO API calls
     uv run run_ladder.py --rung ladder_1 --tools grep_tool --dry-run
+
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+    TARGET_REPO=/home/mczap/benchmark/obf_out/L3/ladder2 \
+    uv run run_ladder.py --rung ladder_2 --tools grep_tool rg_index_tool lsp_tool \
+    --prescoped --out-dir logs/obf/L3 2>&1 | tee logs/obf/L3/ladder2_run.out
+
+
 """
 import os
 import json
@@ -38,6 +45,33 @@ _DATA_DIR = "data/linux-kernel-qa"
 _DEFAULT_LADDER = os.path.join(_DATA_DIR, "ladder-fixed.yaml")
 _DEFAULT_SUBSYSTEMS = os.path.join(_DATA_DIR, "subsystems.yaml")
 _DEFAULT_QUESTIONS = os.path.join(_DATA_DIR, "linux-kernel-qa.jsonl")
+
+
+def _walk_ch(repo: str) -> set:
+    """Return every ``.c``/``.h`` file under ``repo`` as a canonical realpath.
+
+    Used for ``--prescoped``: an obfuscated ladder tree (e.g.
+    ``obf_out/L1/ladder1``) already contains EXACTLY the rung's files, but under
+    renamed directories, so the ``subsystems.yaml`` path patterns match nothing
+    and :func:`ladder.resolve_rung_files` would return an empty scope. Here the
+    scope is simply "every source file present in this tree".
+
+    Returns realpaths (not repo-relative paths) because :func:`ladder.activate_scope`
+    stores realpaths and the tools' containment check (:func:`ladder.in_scope`,
+    the RAG fingerprint) compares against realpaths; a relative path would never
+    match, making the whole tree invisible.
+
+    :param repo: Root of the (pre-scoped) tree.
+    :return: Set of canonical ``.c``/``.h`` realpaths.
+    """
+    exts = tuple(config.SOURCE_EXTENSIONS)
+    out = set()
+    for dirpath, dirnames, filenames in os.walk(repo):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for name in filenames:
+            if name.endswith(exts):
+                out.add(os.path.realpath(os.path.join(dirpath, name)))
+    return out
 
 
 def _manifest_path(out_dir: str) -> str:
@@ -114,6 +148,15 @@ def main() -> None:
                         help="open-loop safety cap (default: config.AGENT_MAX_ROUNDS)")
     parser.add_argument("--dry-run", action="store_true",
                         help="resolve scope + questions and report; make NO API calls")
+    parser.add_argument("--prescoped", action="store_true",
+                        help="TARGET_REPO already contains EXACTLY the rung's "
+                             "files (e.g. an obfuscated ladder dir with renamed "
+                             "paths): skip subsystem path resolution and scope to "
+                             "every .c/.h file in the tree instead")
+    parser.add_argument("--resume", action="store_true",
+                        help="resume a partially-written cell: keep questions "
+                             "already recorded and run only the missing ones "
+                             "(default: re-runs overwrite the cell)")
     parser.add_argument("--limit", type=int, default=None,
                         help="run only the first N of the rung's questions "
                              "(trial run); default: all")
@@ -125,8 +168,14 @@ def main() -> None:
     subsystems = L.load_subsystems(args.subsystems)
     subsystems_ordered = L.load_subsystems_ordered(args.subsystems)
     rung = L.get_rung(args.ladder, args.rung)
-    scope_files = L.resolve_rung_files(config.TARGET_REPO, rung,
-                                       subsystems, subsystems_ordered)
+    if args.prescoped:
+        # The tree already IS the rung (obfuscated/renamed paths): scope to
+        # every source file present, since subsystems.yaml patterns cannot
+        # match the renamed directories.
+        scope_files = _walk_ch(config.TARGET_REPO)
+    else:
+        scope_files = L.resolve_rung_files(config.TARGET_REPO, rung,
+                                           subsystems, subsystems_ordered)
     all_questions = load_questions(args.questions)
     rung_questions = L.filter_questions(all_questions, rung)
     if args.limit is not None:
@@ -190,11 +239,13 @@ def main() -> None:
         print(f"\n==== CELL: rung={rung['name']} tool={tool_name} -> {cell_path} ====")
         summaries = run_benchmark(
             questions=rung_questions,
+            questions_path=args.questions,
             tools=[tool_name],
             cache_mode=args.cache,
             max_rounds=args.max_rounds,
             log_path=cell_path,
             meta_extra=meta_extra,
+            resume=args.resume,
         )
         summary = summaries.get(tool_name, {})
         _upsert_cell(manifest, {

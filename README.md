@@ -19,10 +19,10 @@ Tools benchmarked (`repoqa/tools/`):
 | `grep_tool` | lexical, online | GNU `grep -rni`, live scan, no index |
 | `rg_index_tool` | lexical, indexed | ripgrep over a prebuilt file list (warmup builds the index) |
 | `lsp_tool` | semantic | clangd `workspace/symbol` (+ `didOpen` fallback) for C/C++ |
-| `rag_tool` | semantic | FAISS + MiniLM embeddings |
-| `shell_tool` | agentic | sandboxed read-only shell (`cat`/`head`/`tail`/…) |
+| `rag_tool` | semantic | Qdrant (embedded, on-disk) + MiniLM embeddings |
+| `shell_tool` | agentic | sandboxed read-only shell (`cat`/`head`/`tail`/…, pipes & chaining) |
 
-The three search tools (`grep`/`rg_index`/`lsp`/`rag`) are additionally offered a
+The search tools (`grep`/`rg_index`/`lsp`/`rag`) are additionally offered a
 shared `read_file` tool so the model can open files their results point to.
 `shell_tool` is not — it can already read files natively.
 
@@ -86,8 +86,9 @@ Flags:
 | `--subsystems` | `data/linux-kernel-qa/subsystems.yaml` | subsystems YAML |
 | `--questions` | `data/linux-kernel-qa/linux-kernel-qa.jsonl` | question `.jsonl` |
 | `--cache` | `config.CACHE_MODE` | `on` / `off` prompt caching |
-| `--max-rounds` | `config.AGENT_MAX_ROUNDS` | open-loop safety cap (default 20) |
+| `--max-rounds` | `config.AGENT_MAX_ROUNDS` | open-loop safety cap (default 40) |
 | `--limit N` | all | run only the first N questions (trial run) |
+| `--resume` | off | resume a partial cell: keep recorded questions, run only the missing ones |
 | `--dry-run` | off | resolve + report scope/questions; no API calls |
 
 ### Running all three rungs for one tool
@@ -167,8 +168,9 @@ uv run python -c "import json; [print(r['id']) for l in open('logs/ladder_fixed/
   `CACHE_MODE`, `AGENT_MAX_ROUNDS`, `LLM_TIMEOUT_S`, output token caps, embedding
   model.
 - `llm.py` — chat-completions client (agent call via raw OpenAI SDK to capture
-  the reasoning field via `reasoning_content` / `<think>`; answerer via
-  `ChatOpenAI`). Retries on rate limits / timeouts.
+  the reasoning field via `reasoning_content` / `<think>`, one tool call per
+  turn; answerer via `ChatOpenAI` with thinking disabled). Retries on rate
+  limits, 5xx and timeouts with exponential backoff.
 - `usage.py` — token/cost accounting (`TokenUsage`: input/output/total/cached/
   cache_write/reasoning/uncached_input/cost_usd).
 - `transcript.py` — JSONL transcript writer.
@@ -194,9 +196,10 @@ uv run python -c "import json; [print(r['id']) for l in open('logs/ladder_fixed/
 | `TARGET_REPO` | `.` | codebase the questions are about |
 | `SOURCE_EXTENSIONS` | `.c,.h` | file extensions in scope |
 | `CACHE_MODE` | `on` | `on`/`off` prompt caching |
-| `AGENT_MAX_ROUNDS` | `20` | open-loop safety cap on tool-call rounds |
+| `AGENT_MAX_ROUNDS` | `40` | open-loop safety cap on tool-call rounds |
 | `AGENT_MAX_TOKENS` | `4096` | cap on agent *output* tokens |
-| `ANSWERER_MAX_TOKENS` | `512` | cap on answerer *output* tokens |
+| `ANSWERER_MAX_TOKENS` | `2048` | cap on answerer *output* tokens |
+| `ANSWERER_ENABLE_THINKING` | `0` | allow the answerer to emit `<think>` (off: avoids blank answers) |
 | `EMBED_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | RAG embedding model |
 
 ## Notes
@@ -207,9 +210,30 @@ uv run python -c "import json; [print(r['id']) for l in open('logs/ladder_fixed/
   file"` — identical to a genuine miss — so a reduced rung behaves exactly like a
   smaller kernel.
 - `lsp_tool` uses the `clangd` PyPI wheel (installed by `uv sync`); it falls back
-  to a `clangd` on `PATH`.
+  to a `clangd` on `PATH`. Without a `compile_commands.json` it parses with
+  fallback include flags for the kernel's main include roots, which is weaker
+  than a real compile DB — generate one (`make compile_commands.json`) for best
+  symbol resolution.
 - RAG embedding `all-MiniLM-L6-v2` downloads on first use and caches keyed on repo
-  contents. On a shared GPU box, set `EMBED_DEVICE=cpu` to avoid contending for
-  the GPU (slower).
-- `shell_tool` is sandboxed: whitelisted read-only programs only, no
-  pipes/redirects/chaining, every path argument confined to `TARGET_REPO`.
+  contents (and the active rung scope, so each rung indexes only its own files).
+  On a shared GPU box, set `EMBED_DEVICE=cpu` to avoid contending for the GPU.
+- `shell_tool` is sandboxed: whitelisted read-only programs only, pipes `|` and
+  chaining `&& || ;` and input `<` redirection are allowed, output redirection
+  (`>`), command/variable substitution (`$(...)`, backticks, `$VAR`) are
+  rejected, and every path argument is confined to `TARGET_REPO`. Under a ladder
+  scope it runs inside a view containing only the rung's files.
+- **Scope applies to every tool.** Under a rung, grep/ripgrep/LSP/RAG/shell and
+  `read_file` all see only the rung's `.c`/`.h` files; out-of-scope reads and
+  misses are indistinguishable, so a reduced rung looks like a smaller kernel.
+- **Scoring.** Accuracy is reported overall, per-class (`yes`/`no`) and as
+  balanced accuracy — the question set is ~56% `no` and the answerer defaults to
+  `no` when unsure, so raw accuracy flatters a `no`-biased model. Blank/invalid
+  answers (no usable yes/no) are counted in a separate `invalid` bucket, never
+  as a wrong `no`.
+- **vLLM cache/cost caveat.** `cached_tokens` and `cost` are 0 on a vanilla vLLM
+  server; start it with `--enable-prompt-tokens-details` for cache metrics, and
+  note it does not report dollar cost at all, so those panels and the
+  `CACHE_MODE` on/off comparison are only meaningful on a backend that does.
+- **Repeatability.** Even at temperature 0 a few answers can flip between
+  identical re-runs; with n=100 the 95% CI is roughly ±7 points, so run each
+  cell ≥3 times before claiming a trend across rungs.

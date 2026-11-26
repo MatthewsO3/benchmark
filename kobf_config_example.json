@@ -1,0 +1,22 @@
+{
+  "src": "/path/to/linux",
+  "out": "/path/to/obf_out",
+  "seed": 1234,
+  "ctags": "ctags",
+
+  "core": [
+    "include/linux",
+    "include/uapi/linux",
+    "include/asm-generic",
+    "arch/x86/include/asm",
+    "lib"
+  ],
+
+  "ladders": [
+    ["fs/ext4", "fs/jbd2", "net/ipv4", "kernel/sched", "mm"],
+    ["fs/btrfs", "fs/xfs", "net/core", "kernel/locking", "drivers/block", "drivers/net/ethernet/intel", "block", "ipc", "security", "crypto"],
+    ["... 15 more subsystem roots ..."]
+  ],
+
+  "leak_terms": ["ext4", "jbd2", "jiffies"]
+}

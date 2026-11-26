@@ -23,8 +23,10 @@ def main() -> None:
              "(nonce prefix, reproducible cold cost). Defaults to config.CACHE_MODE.")
     parser.add_argument(
         "--rounds", "-n", type=int, default=None, dest="max_rounds",
-        help="max agent tool-call rounds n (round 1 forces the tool, rounds "
-             "2..n are optional and may stop early). Defaults to config.AGENT_ROUNDS.")
+        help="safety cap on open-loop agent tool-call rounds. The agent is "
+             "never forced; it calls the tool as many times as it wants and "
+             "stops on its own, so this only bounds a runaway model. Defaults "
+             "to config.AGENT_MAX_ROUNDS.")
     parser.add_argument(
         "--log", "-o", default=None, dest="log_path",
         help="transcript output file path (default: logs/run_<timestamp>.log)")

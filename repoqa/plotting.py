@@ -1,8 +1,10 @@
-"""Draw a tool-benchmark chart from a run log.
+"""Draw tool-benchmark charts from run transcripts.
 
-Reads the ``BENCHMARK_JSON`` block that :func:`repoqa.benchmark.run_benchmark`
-writes into a log file and draws a side-by-side comparison (accuracy, mean
-tokens, mean latency).
+Reads the ``summary`` record that :func:`repoqa.benchmark.run_benchmark` writes
+as the last line of a JSONL transcript (a legacy ``===BENCHMARK_JSON===`` text
+block is still parsed for old ``.log`` files) and draws side-by-side
+comparisons: a single-run bar chart (:func:`plot`), a round-budget sweep
+(:func:`plot_sweep`) and the codebase-size ladder (:func:`plot_ladder`).
 """
 import os
 import glob
@@ -234,7 +236,7 @@ def plot_sweep(sweep_dir: str) -> str:
                 axis.annotate(fmt % y, (x, y), textcoords="offset points",
                               xytext=(0, 6), ha="center", fontsize=7)
         axis.set_title(label)
-        axis.set_xlabel("n (max tool-call rounds)")
+        axis.set_xlabel("n (open-loop round cap)")
         axis.set_xticks(ns)
         axis.grid(alpha=0.3)
         if key == "accuracy":
@@ -403,7 +405,9 @@ def plot_ladder(exp_dir: str, *, out_path: str = None) -> str:
     # (input / output / cached / reasoning / total), cost, wall-clock latency,
     # rounds, and aggregate tool-use. Per-sub-tool call/time panels are appended
     # afterwards so every metric the benchmark records is visualized.
-    metrics = [("accuracy", "Accuracy — overall (%)", 100.0, "%.0f", None)]
+    metrics = [("accuracy", "Accuracy — overall (%)", 100.0, "%.0f", None),
+               ("balanced_accuracy", "Balanced accuracy (%)", 100.0, "%.0f", None),
+               ("invalid_rate", "Blank/invalid answers (%)", 100.0, "%.0f", None)]
     for cat in categories:
         metrics.append(("accuracy", f"Accuracy — {cat} (%)", 100.0, "%.0f", cat))
     metrics += [
@@ -470,7 +474,7 @@ def plot_ladder(exp_dir: str, *, out_path: str = None) -> str:
         axis.set_xlabel("codebase size (lines of C/H)")
         axis.set_xscale("log")  # rungs span ~145k -> 1M -> 4M; log reads better
         axis.grid(alpha=0.3, which="major")
-        if key == "accuracy":
+        if key in ("accuracy", "balanced_accuracy", "invalid_rate"):
             axis.set_ylim(0, 100)
         # Show ONLY the rung ticks (suppress matplotlib's dense log minor/major
         # ticks, which otherwise collide with the rung labels).

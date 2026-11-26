@@ -1,10 +1,12 @@
 """Run the benchmark over a question set and aggregate per-tool metrics.
 
-For every tool, every question is run through the two-call loop
-(:func:`repoqa.agent.answer_question`); accuracy, token usage, cache hits,
-cost and latency are aggregated and printed, and a machine-readable
-``BENCHMARK_JSON`` block is written to the transcript for the plotter.
+For every tool, every question is run through the open agent loop + answerer
+(:func:`repoqa.agent.answer_question`); accuracy (overall, per-class yes/no and
+balanced), blank/invalid answers, token usage, cache hits, cost and latency are
+aggregated and printed, and a machine-readable ``summary`` record is written to
+the JSONL transcript for the plotter.
 """
+import os
 import json
 import logging
 import statistics
@@ -16,6 +18,7 @@ from .agent import answer_question, normalize_answer, QuestionResult
 from .llm import LLMClient
 from .transcript import Transcript
 from .tools import TOOL_NAMES, warmup
+from .usage import TokenUsage
 
 log = logging.getLogger("repoqa.benchmark")
 
@@ -44,16 +47,21 @@ class ToolAccumulator:
     results: list = field(default_factory=list)
     cat_results: dict = field(default_factory=lambda: defaultdict(list))
 
-    def record(self, result: QuestionResult, *, is_correct: bool) -> None:
+    def record(self, result: QuestionResult, *, is_correct: bool,
+               expected: str = None) -> None:
         """Add one question's result.
 
         :param result: The question result to record.
         :param is_correct: Whether the answer matched the expected value.
+        :param expected: The normalized expected answer (``"yes"``/``"no"``/
+            ``""``), used for yes/no and balanced-accuracy breakdowns.
         """
         self.correct += int(is_correct)
-        # Tag correctness onto the result so per-category aggregation can reuse
-        # the exact same metric computation as the overall summary.
+        # Tag correctness, invalidity and the expected label onto the result so
+        # per-category/per-class aggregation reuses the exact same metric
+        # computation as the overall summary.
         result._is_correct = is_correct  # noqa: SLF001 (local annotation)
+        result._expected_label = expected  # noqa: SLF001
         self.results.append(result)
         category = result.category or "uncategorized"
         self.cat_results[category].append(result)
@@ -75,6 +83,24 @@ class ToolAccumulator:
             return statistics.mean(values) if values else 0
 
         correct = sum(int(getattr(r, "_is_correct", False)) for r in results)
+        invalid = sum(int(getattr(r, "answer_invalid", False)) for r in results)
+
+        # Yes/No breakdown and balanced accuracy. The raw accuracy is misleading
+        # when the expected labels are unbalanced (the kernel set is 56% "no"
+        # and the answerer defaults to "no" when unsure, so failures score as
+        # correct on "no" questions). Report accuracy separately for the "yes"
+        # and "no" classes, plus their unweighted mean (balanced accuracy),
+        # which does not reward a "no"-biased guesser.
+        yes_results = [r for r in results if getattr(r, "_expected_label", None) == "yes"]
+        no_results = [r for r in results if getattr(r, "_expected_label", None) == "no"]
+        yes_correct = sum(int(getattr(r, "_is_correct", False)) for r in yes_results)
+        no_correct = sum(int(getattr(r, "_is_correct", False)) for r in no_results)
+        yes_acc = yes_correct / len(yes_results) if yes_results else 0
+        no_acc = no_correct / len(no_results) if no_results else 0
+        # Balanced accuracy = mean of the per-class recalls (only over classes
+        # actually present, so a single-class bucket still yields a value).
+        present = [acc for acc, grp in ((yes_acc, yes_results), (no_acc, no_results)) if grp]
+        balanced_acc = (sum(present) / len(present)) if present else 0
 
         # Every token category from TokenUsage (task 2).
         token_fields = ("input_tokens", "output_tokens", "total_tokens",
@@ -113,6 +139,15 @@ class ToolAccumulator:
             "n": n,
             "correct": correct,
             "accuracy": correct / n if n else 0,
+            "invalid": invalid,
+            "invalid_rate": invalid / n if n else 0,
+            "yes_n": len(yes_results),
+            "yes_correct": yes_correct,
+            "yes_accuracy": yes_acc,
+            "no_n": len(no_results),
+            "no_correct": no_correct,
+            "no_accuracy": no_acc,
+            "balanced_accuracy": balanced_acc,
             **token_means,
             **token_sums,
             "mean_cost_usd": mean(costs),
@@ -157,7 +192,8 @@ def _print_summary_table(summaries: dict) -> None:
     :param summaries: Mapping of tool name to its summary dict.
     """
     _emit("\n\n================ BENCHMARK ================")
-    header = (f"{'tool':<14} {'accuracy':<14} {'mean_in':<9} {'mean_out':<9} "
+    header = (f"{'tool':<14} {'accuracy':<14} {'balanced':<10} {'yes_acc':<9} "
+              f"{'no_acc':<9} {'invalid':<9} {'mean_in':<9} {'mean_out':<9} "
               f"{'mean_tot':<9} {'mean_cached':<11} {'mean_reason':<11} "
               f"{'mean_cost$':<11} {'mean_time_s':<11} {'mean_tool_s':<11} "
               f"{'mean_calls':<10} {'mean_rounds':<12}")
@@ -165,6 +201,10 @@ def _print_summary_table(summaries: dict) -> None:
     _emit("-" * len(header))
     for tool, s in summaries.items():
         _emit(f"{tool:<14} {s['correct']}/{s['n']} = {s['accuracy']:<6.0%}  "
+              f"{s.get('balanced_accuracy', 0):<10.0%} "
+              f"{s.get('yes_correct', 0)}/{s.get('yes_n', 0)}={s.get('yes_accuracy', 0):<4.0%} "
+              f"{s.get('no_correct', 0)}/{s.get('no_n', 0)}={s.get('no_accuracy', 0):<4.0%} "
+              f"{s.get('invalid', 0):<9} "
               f"{s['mean_input_tokens']:<9.1f} {s['mean_output_tokens']:<9.1f} "
               f"{s['mean_total_tokens']:<9.1f} {s['mean_cached_tokens']:<11.1f} "
               f"{s.get('mean_reasoning_tokens', 0):<11.1f} "
@@ -280,10 +320,106 @@ def _print_full_category_metrics(summaries: dict) -> None:
                   f"{c.get('mean_rounds', 0):<7.2f}")
 
 
+def _completed_question_ids(log_path: str) -> set:
+    """Return the set of question ids already recorded in a transcript file.
+
+    Used to resume a partially-written cell: a re-run skips every question that
+    already has a ``type="question"`` record, so work done before a crash is not
+    repeated.
+
+    :param log_path: Path to the cell ``.jsonl`` (may not exist).
+    :return: Set of completed question ids (empty if the file is absent).
+    """
+    done = set()
+    if not log_path or not os.path.exists(log_path):
+        return done
+    with open(log_path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("type") == "question" and rec.get("id") is not None:
+                done.add(rec["id"])
+    return done
+
+
+def _result_from_record(rec: dict):
+    """Rebuild a minimal :class:`~repoqa.agent.QuestionResult` from a saved record.
+
+    Lets a resumed run fold already-completed questions back into the summary
+    without re-calling the API. Only the fields the metric aggregation reads are
+    populated; the heavy text (reasoning/report/tool output) is left empty.
+
+    :param rec: A ``type="question"`` transcript record.
+    :return: A populated :class:`~repoqa.agent.QuestionResult`.
+    """
+    u = rec.get("usage_total", {}) or {}
+    usage = TokenUsage(
+        input_tokens=u.get("input", 0), output_tokens=u.get("output", 0),
+        total_tokens=u.get("total", 0), cached_tokens=u.get("cached", 0),
+        cache_write_tokens=u.get("cache_write", 0),
+        reasoning_tokens=u.get("reasoning", 0),
+        uncached_input_tokens=u.get("uncached_input", 0),
+        cost_usd=u.get("cost_usd", 0.0),
+    )
+    return QuestionResult(
+        question=rec.get("question", ""),
+        tool=rec.get("tool", ""),
+        cache_mode=rec.get("cache_mode", ""),
+        answer=rec.get("answer", ""),
+        reasoning="",
+        report="",
+        tool_output="",
+        usage=usage,
+        latency_s=rec.get("latency_s", 0.0),
+        rounds_used=rec.get("rounds_used", 0),
+        max_rounds=rec.get("max_rounds", 0),
+        answer_invalid=bool(rec.get("answer_invalid", False)),
+        category=rec.get("category", "uncategorized"),
+        tool_time_s=rec.get("tool_time_s", 0.0),
+        tool_calls=rec.get("tool_calls", 0),
+        tool_call_counts=rec.get("tool_call_counts", {}) or {},
+        tool_call_time_s=rec.get("tool_call_time_s", {}) or {},
+        tool_call_tokens=rec.get("tool_call_tokens", {}) or {},
+        reasoning_tokens=usage.reasoning_tokens,
+    )
+
+
+def _load_prior_results(log_path: str) -> dict:
+    """Load prior per-question results from a cell transcript (for resume).
+
+    :param log_path: Path to the cell ``.jsonl`` (may not exist).
+    :return: Mapping of question id -> reconstructed
+        (:class:`~repoqa.agent.QuestionResult`, correct, expected_label).
+    """
+    prior = {}
+    if not log_path or not os.path.exists(log_path):
+        return prior
+    with open(log_path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("type") != "question" or rec.get("id") is None:
+                continue
+            result = _result_from_record(rec)
+            prior[rec["id"]] = (result, bool(rec.get("correct")),
+                                rec.get("expected_normalized"))
+    return prior
+
+
 def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = None,
                   max_rounds: int = None, log_path: str = None,
                   tools: list = None, questions: list = None,
-                  meta_extra: dict = None) -> dict:
+                  meta_extra: dict = None, resume: bool = False) -> dict:
     """Benchmark the selected tools over the question set and report the results.
 
     :param questions_path: Path to the ``.jsonl`` question set. Ignored when
@@ -299,6 +435,10 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
         ``questions_path``); used by the ladder runner to pass a rung's subset.
     :param meta_extra: Extra key/values folded into the transcript ``meta``
         record and every summary (e.g. ladder rung + size), for aggregation.
+    :param resume: When ``True`` and ``log_path`` points at a partially-written
+        single-tool cell, keep the questions already recorded there (folding
+        their saved metrics into the summary) and only run the ones still
+        missing, appending to the file instead of overwriting it.
     :return: Mapping of tool name to its summary dict.
     """
     configure_logging()
@@ -310,11 +450,25 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
     tool_names = tools or TOOL_NAMES
     meta_extra = meta_extra or {}
 
+    # Resume only makes sense for a single-tool cell with an explicit path (how
+    # the ladder runner writes cells). Load prior question records so completed
+    # questions are skipped and their metrics are folded back into the summary.
+    prior_results = {}
+    resume_active = resume and log_path is not None and len(tool_names) == 1
+    if resume_active:
+        prior_results = _load_prior_results(log_path)
+        if prior_results:
+            _emit(f"RESUME: {len(prior_results)} question(s) already recorded in "
+                  f"{log_path}; they will be skipped.")
+
     client = LLMClient()
-    transcript = Transcript(path=log_path)
-    transcript.meta(cache_mode=cache_mode, max_rounds=max_rounds,
-                    questions_path=questions_path, total_questions=total,
-                    model=client.model, tools=tool_names, **meta_extra)
+    # On resume keep the existing records (append); otherwise a re-run REPLACES
+    # the old cell file rather than appending duplicate records.
+    transcript = Transcript(path=log_path, append=resume_active)
+    if not resume_active:
+        transcript.meta(cache_mode=cache_mode, max_rounds=max_rounds,
+                        questions_path=questions_path, total_questions=total,
+                        model=client.model, tools=tool_names, **meta_extra)
     _emit(f"CACHE_MODE = {cache_mode}")
     _emit(f"AGENT round safety cap = {max_rounds} (open loop: agent stops when done)")
     if meta_extra.get("rung"):
@@ -325,13 +479,28 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
     summaries = {}
     for tool_name in tool_names:
         print(f"\n########## TOOL: {tool_name} ##########", flush=True)
-        # Prime heavy one-time cost (index build / server start) so it doesn't
-        # pollute the first question's measured latency.
-        print(f"[{tool_name}] warming up...", flush=True)
-        warmup(tool_name)
 
         accumulator = ToolAccumulator()
+        # Fold already-recorded questions into the accumulator first (resume).
+        done_ids = set()
+        if resume_active:
+            for qid, (prev, correct, expected_label) in prior_results.items():
+                accumulator.record(prev, is_correct=correct, expected=expected_label)
+                done_ids.add(qid)
+
+        pending = [q for q in questions if q.get("id") not in done_ids]
+        if not pending:
+            _emit(f"[{tool_name}] all {total} questions already done; "
+                  "skipping warmup and API calls.")
+        else:
+            # Prime heavy one-time cost (index build / server start) so it does
+            # not pollute the first question's measured latency.
+            print(f"[{tool_name}] warming up...", flush=True)
+            warmup(tool_name)
+
         for i, question in enumerate(questions, 1):
+            if question.get("id") in done_ids:
+                continue
             print(f"\n--- [{tool_name}] [{i}/{total}] {question['id']} ---", flush=True)
             result = answer_question(
                 question=question["question"],
@@ -345,10 +514,13 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
                 category=question.get("category"),
             )
             expected = normalize_answer(question.get("expected", ""))
-            is_correct = result.answer == expected
-            accumulator.record(result, is_correct=is_correct)
+            # A blank/invalid answer is never correct (even against a blank
+            # expected); it is tracked in its own "invalid" bucket.
+            is_correct = (not result.answer_invalid) and (result.answer == expected)
+            accumulator.record(result, is_correct=is_correct, expected=expected)
             print(f"    answer={result.answer!r} expected={expected!r} "
-                  f"{'OK' if is_correct else 'X'} rounds={result.rounds_used}/{result.max_rounds} "
+                  f"{'INVALID' if result.answer_invalid else ('OK' if is_correct else 'X')} "
+                  f"rounds={result.rounds_used}/{result.max_rounds} "
                   f"tokens(in/out/tot)="
                   f"{result.usage.input_tokens}/{result.usage.output_tokens}/"
                   f"{result.usage.total_tokens} cached={result.usage.cached_tokens} "

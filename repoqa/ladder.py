@@ -1,10 +1,10 @@
 """Subsystem-ladder scoping for the scaling experiment.
 
 The ladder (``ladder-fixed.yaml``) defines *rungs*: each rung asks the SAME
-fixed question set while the INDEXED codebase grows (rung 1 = a few subsystems,
-rung 3 = most of the kernel). Comparing a tool across rungs isolates codebase
-size as the only variable — "how does accuracy/cost change as the haystack
-grows?".
+fixed question set while the INDEXED codebase grows (rung 1 = a few subsystems
+at ~0.4% of the kernel's C/H lines, rung 3 = ~11% of them). Comparing a tool
+across rungs isolates codebase size as the only variable — "how does
+accuracy/cost change as the haystack grows?".
 
 A rung's indexed codebase is the union of its subsystems' path patterns, taken
 from ``subsystems.yaml``. This module turns that into a concrete, canonical set
@@ -155,7 +155,9 @@ def _expand_pattern(repo: str, pattern: str):
             if os.path.isfile(match) and _matches_source(match):
                 yield match
             elif os.path.isdir(match):
-                # A wildcard directory match: include its direct source files.
+                # A wildcard that matched a directory: include every source
+                # file beneath it (the whole subtree, via os.walk), not just its
+                # immediate children.
                 for root, _dirs, files in os.walk(match):
                     for name in files:
                         if _matches_source(name):
@@ -265,6 +267,7 @@ def clear_scope() -> None:
     global _ACTIVE_SCOPE, _ACTIVE_LABEL
     _ACTIVE_SCOPE = None
     _ACTIVE_LABEL = None
+    clear_scope_views()
 
 
 def active_scope():
@@ -308,3 +311,63 @@ def scope_file_list() -> list:
     if _ACTIVE_SCOPE is None:
         return []
     return sorted(_ACTIVE_SCOPE)
+
+
+#: Cache of built scope-view directories, keyed on the rung label, so the
+#: (potentially large) symlink farm is built once per rung and reused.
+_SCOPE_VIEW_CACHE = {}
+
+
+def scope_view_dir():
+    """Return a directory tree mirroring ONLY the active scope's files.
+
+    Builds (once per rung, cached) a tree of symlinks under a temp directory
+    that reproduces each in-scope file at its repo-relative path and contains
+    nothing else. A tool pointed at this directory — notably the shell, whose
+    arbitrary recursive pipelines cannot otherwise be confined to the rung —
+    sees exactly the rung's files and no out-of-scope subsystem, so a reduced
+    rung is indistinguishable from a smaller kernel.
+
+    :return: Absolute path to the view root, or ``None`` if no scope is active.
+    """
+    if _ACTIVE_SCOPE is None:
+        return None
+    key = _ACTIVE_LABEL or "scope"
+    cached = _SCOPE_VIEW_CACHE.get(key)
+    if cached and os.path.isdir(cached):
+        return cached
+
+    import tempfile
+    repo_real = os.path.realpath(os.path.abspath(config.TARGET_REPO))
+    view_root = tempfile.mkdtemp(prefix=f"repoqa_scope_{key}_")
+    linked = 0
+    for real_path in sorted(_ACTIVE_SCOPE):
+        rel = os.path.relpath(real_path, repo_real)
+        # Never let a file escape the view root (defensive: scope files should
+        # all live under the repo).
+        if rel.startswith(".." + os.sep) or rel == "..":
+            continue
+        dest = os.path.join(view_root, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        try:
+            os.symlink(real_path, dest)
+            linked += 1
+        except OSError:
+            # Fall back to a copy if symlinks are unavailable (rare).
+            try:
+                import shutil
+                shutil.copy2(real_path, dest)
+                linked += 1
+            except OSError:
+                continue
+    log.info("ladder: built scope view %r (%d files) at %s", key, linked, view_root)
+    _SCOPE_VIEW_CACHE[key] = view_root
+    return view_root
+
+
+def clear_scope_views() -> None:
+    """Remove any built scope-view directories (temp symlink farms)."""
+    import shutil
+    for path in list(_SCOPE_VIEW_CACHE.values()):
+        shutil.rmtree(path, ignore_errors=True)
+    _SCOPE_VIEW_CACHE.clear()

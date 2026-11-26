@@ -72,8 +72,10 @@ def warmup(name: str) -> None:
     :param name: Tool name to warm up.
     """
     if name == "rag_tool":
+        rag_index.reset()
         rag_index.build()
     elif name == "rg_index_tool":
+        rg_index.reset()
         rg_index.build()
     elif name == "lsp_tool":
         try:

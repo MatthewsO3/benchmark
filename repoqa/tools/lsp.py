@@ -6,6 +6,16 @@ semantic, AST-aware analogue of grep. clangd is auto-detected on ``PATH``: if it
 is absent the tool degrades to a clear ``"lsp unavailable: clangd not found"``
 status so the rest of the benchmark still runs.
 
+Compile database: a real ``compile_commands.json`` would come from an actual
+kernel build, which we do not run here. Instead the tool writes a SYNTHETIC
+compile DB to a temp dir (one entry per in-scope ``.c`` TU, with the kernel's
+include roots and ``-D__KERNEL__``/``-std``) and points clangd at it with
+``--compile-commands-dir``. That resolves the bulk of includes and makes
+``workspace/symbol`` far more accurate than the empty default, but — lacking a
+real build's per-file config ``-D`` macros — it is "clangd with a synthetic
+compile DB", not ground truth. It is scope-aware: under a ladder rung only the
+rung's TUs are listed.
+
 Historical note: this tool previously used ``multilspy`` + jedi for a Python
 target. multilspy has no C/clangd backend, so for the kernel (C) it was replaced
 with a direct clangd client. Definition-snippet extraction was likewise rewritten
@@ -28,12 +38,42 @@ log = logging.getLogger("repoqa.tools.lsp")
 _MAX_HITS = 10
 #: Maximum lines read for a single definition snippet.
 _MAX_SNIPPET_LINES = 80
-#: Seconds to wait for clangd to answer a request.
-_LSP_TIMEOUT = 30.0
+#: Seconds to wait for clangd to answer a request. Must comfortably exceed the
+#: worst-case time for a ``workspace/symbol`` query to queue behind in-progress
+#: background indexing on a large rung; otherwise a merely-slow (not failed)
+#: query trips the timeout and is misreported as a lookup failure. At ~7k kernel
+#: TUs the old 30 s was too small -- every query timed out. Overridable via env.
+_LSP_TIMEOUT = float(os.getenv("LSP_QUERY_TIMEOUT_S", "120"))
 #: Max candidate files opened (didOpen) to force-index a symbol on a miss.
 _MAX_OPEN_CANDIDATES = 5
 #: Seconds to wait for clangd to index freshly-opened files before retrying.
 _INDEX_SETTLE_S = 2.0
+#: clangd ``-j`` (indexer parallelism). Scales background indexing across cores
+#: so a large rung settles in time instead of starving per-question queries.
+#: Bounded to keep a shared box civil; overridable via env.
+_CLANGD_JOBS = int(os.getenv("LSP_CLANGD_JOBS", str(min(16, (os.cpu_count() or 4)))))
+#: Per-file settle budget (seconds) used to scale the warmup wait with the
+#: number of files pre-indexed, plus a ceiling so a huge rung does not wait
+#: unboundedly. A fixed 2 s is far too little for thousands of kernel TUs.
+_PREINDEX_SETTLE_PER_FILE_S = 0.02
+_PREINDEX_SETTLE_MAX_S = float(os.getenv("LSP_PREINDEX_SETTLE_MAX_S", "600"))
+#: Hard ceiling (seconds) on the warmup readiness probe. The probe polls a known
+#: in-tree symbol until clangd resolves it quickly (index settled), rather than
+#: blindly sleeping; this caps how long we wait if the probe never goes green.
+_PREINDEX_PROBE_MAX_S = float(os.getenv("LSP_PREINDEX_PROBE_MAX_S", "600"))
+#: Seconds a probe query must return within to count as "index settled".
+_PREINDEX_PROBE_OK_S = float(os.getenv("LSP_PREINDEX_PROBE_OK_S", "3"))
+#: Upper bound on how many files the warmup will keep OPEN (didOpen) at once.
+#: Opening every TU of a huge rung (e.g. ~7k kernel files) is pathological: it
+#: leaves thousands of documents open and serializes every later
+#: ``workspace/symbol`` behind their re-parse queue, so queries time out even
+#: after minutes of indexing. Above this cap we SKIP the mass pre-open entirely
+#: and let the per-query candidate-file path (``_candidate_files`` + didOpen of
+#: the ~5 files that mention the symbol) resolve each lookup on demand -- proven
+#: fast (<=2 s cold) and AST-accurate at 7k files. At or below the cap we keep
+#: pre-opening (+ readiness probe) so small rungs still get a uniformly settled
+#: index across questions. Overridable via env.
+_PREINDEX_MAX_OPEN = int(os.getenv("LSP_PREINDEX_MAX_OPEN", "2000"))
 
 
 def _find_clangd():
@@ -137,6 +177,98 @@ def _definition_snippet(abs_path: str, line: int, *, max_lines: int = _MAX_SNIPP
     return "".join(lines[start:end]).rstrip()
 
 
+def _kernel_include_flags(repo: str) -> list:
+    """Return the kernel's canonical include/define flags (shared helper).
+
+    The base compile flags used both for clangd's ``fallbackFlags`` and for each
+    entry of the synthetic ``compile_commands.json``: the kernel's main include
+    roots, the C standard, and ``-D__KERNEL__``. Only directories that actually
+    exist in this checkout are added as ``-I``.
+
+    :param repo: Absolute path to the kernel checkout root.
+    :return: A list of ``-std``/``-D``/``-I`` flags.
+    """
+    candidate_includes = [
+        "include",
+        "include/uapi",
+        "arch/x86/include",
+        "arch/x86/include/uapi",
+        "arch/x86/include/generated",
+        "arch/x86/include/generated/uapi",
+        "include/generated",
+    ]
+    flags = ["-std=gnu11", "-D__KERNEL__", "-nostdinc"]
+    for rel in candidate_includes:
+        path = os.path.join(repo, rel)
+        if os.path.isdir(path):
+            flags.append(f"-I{path}")
+    return flags
+
+
+def _kernel_fallback_flags(repo: str) -> list:
+    """Return clangd fallback compile flags giving the kernel's include roots.
+
+    Used only when no ``compile_commands.json`` is in effect (e.g. clangd is
+    parsing a file not covered by the synthetic DB). See
+    :func:`_kernel_include_flags`.
+
+    :param repo: Absolute path to the kernel checkout root.
+    :return: A list of ``-I``/``-D``/``-std`` flags.
+    """
+    return _kernel_include_flags(repo)
+
+
+def write_compile_commands(repo: str, source_files, *, build_dir: str) -> str:
+    """Write a SYNTHETIC ``compile_commands.json`` for ``source_files``.
+
+    A real compile database comes from an actual kernel build (``make
+    compile_commands.json`` / ``bear``), which we neither have nor want to run
+    here (it would take an hour and write gigabytes into the read-only tree,
+    churning every tool's cache fingerprint). Instead we synthesize one entry
+    per in-scope translation unit (``.c`` file) with a plausible command line
+    built from :func:`_kernel_include_flags`. This is strictly better than
+    clangd's ``fallbackFlags`` alone: clangd then treats each file as having a
+    real compile command (resolving the bulk of ``#include``s and giving
+    ``workspace/symbol`` far more to index), while headers inherit flags from
+    the TU that includes them.
+
+    Caveat recorded for honesty: without a real build these entries lack the
+    per-file ``-D`` config macros, so some ``#ifdef`` regions clangd sees will
+    not match a compiled kernel. The numbers this produces are "clangd with a
+    synthetic compile DB", not ground truth.
+
+    The file is written to ``build_dir`` (a temp dir), NOT into the repo, so the
+    kernel tree stays untouched and no cache fingerprint changes. clangd is
+    pointed at it via ``--compile-commands-dir``.
+
+    :param repo: Absolute path to the kernel checkout root.
+    :param source_files: Iterable of absolute source paths (``.c``/``.h``); only
+        ``.c`` translation units get an entry.
+    :param build_dir: Directory to write ``compile_commands.json`` into.
+    :return: Path to the written ``compile_commands.json``.
+    """
+    import json as _json
+
+    flags = _kernel_include_flags(repo)
+    entries = []
+    for path in source_files:
+        # Only C translation units belong in a compile DB; headers are covered
+        # transitively by the TUs that include them.
+        if not path.endswith(".c"):
+            continue
+        arguments = ["cc", *flags, "-c", path]
+        entries.append({"directory": repo, "file": path, "arguments": arguments})
+    os.makedirs(build_dir, exist_ok=True)
+    out_path = os.path.join(build_dir, "compile_commands.json")
+    tmp_path = out_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        _json.dump(entries, handle)
+    os.replace(tmp_path, out_path)
+    log.info("LSP: wrote synthetic compile_commands.json (%d TUs) at %s",
+             len(entries), out_path)
+    return out_path
+
+
 class LspServer:
     """Lazy singleton wrapping a clangd language server over the target repo."""
 
@@ -145,6 +277,7 @@ class LspServer:
         self._process = None
         self._unavailable = None  # cached reason string once known unavailable
         self._opened = set()      # file URIs already sent via didOpen
+        self._compile_db_dir = None  # temp dir holding the synthetic compile DB
 
     def ensure_started(self) -> None:
         """Start clangd and initialize the LSP session if not already running.
@@ -166,13 +299,32 @@ class LspServer:
             raise RuntimeError(self._unavailable)
 
         import subprocess
+        import tempfile
         from pylspclient import LspClient, LspEndpoint, JsonRpcEndpoint
+        from ..ladder import active_scope, scope_file_list
+        from .common import walk_repo
         repo = os.path.abspath(config.TARGET_REPO)
+
+        # Build a SYNTHETIC compile_commands.json (no kernel build needed) in a
+        # temp dir and point clangd at it with --compile-commands-dir. This is
+        # scope-aware: under a ladder rung only the rung's TUs get entries, so
+        # LSP sees the same file set as the other tools. Generated BEFORE clangd
+        # starts because clangd reads the DB at initialization.
+        if active_scope() is not None:
+            source_files = scope_file_list()
+        else:
+            source_files = list(walk_repo(repo))
+        self._compile_db_dir = tempfile.mkdtemp(prefix="repoqa_clangd_db_")
+        write_compile_commands(repo, source_files, build_dir=self._compile_db_dir)
+
         log.info("LSP: starting clangd for %s ...", repo)
         # --background-index lets clangd build its index so workspace/symbol has
-        # data to search; -j bounds parallelism on a shared box.
+        # data to search; -j bounds parallelism (scaled to the box so a large
+        # rung settles before queries start rather than starving them);
+        # --compile-commands-dir points it at our synthetic compile DB.
         self._process = subprocess.Popen(
-            [clangd_path, "--background-index", "-j=4", "--log=error"],
+            [clangd_path, "--background-index", f"-j={_CLANGD_JOBS}", "--log=error",
+             f"--compile-commands-dir={self._compile_db_dir}"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         rpc = JsonRpcEndpoint(self._process.stdin, self._process.stdout)
@@ -180,11 +332,15 @@ class LspServer:
         self._client = LspClient(endpoint)
 
         root_uri = f"file://{repo}"
+        # The synthetic compile_commands.json gives clangd a real per-TU command
+        # (include paths + -D__KERNEL__ + -std), hugely improving symbol
+        # resolution over the empty default. fallbackFlags still covers any file
+        # clangd parses that is not in the DB (e.g. a header opened directly).
         self._client.initialize(
             processId=os.getpid(),
             rootPath=repo,
             rootUri=root_uri,
-            initializationOptions=None,
+            initializationOptions={"fallbackFlags": _kernel_fallback_flags(repo)},
             capabilities={"workspace": {"symbol": {"dynamicRegistration": True}}},
             trace="off",
             workspaceFolders=[{"uri": root_uri, "name": "repo"}],
@@ -223,18 +379,104 @@ class LspServer:
             files = scope_file_list()
         else:
             files = list(walk_repo(os.path.abspath(config.TARGET_REPO)))
+        # Guard against the pathological large-rung case: keeping thousands of
+        # documents open jams every later workspace/symbol behind their parse
+        # queue (observed: all queries time out at ~7k files even after 10 min
+        # of indexing). Above _PREINDEX_MAX_OPEN we skip the mass pre-open and
+        # rely on the per-query candidate-file path, which force-opens only the
+        # handful of files that mention each symbol and resolves in <=2 s cold.
+        if len(files) > _PREINDEX_MAX_OPEN:
+            log.info("LSP: scope has %d file(s) (> cap %d): skipping warmup "
+                     "mass pre-open; per-query candidate indexing will resolve "
+                     "lookups on demand.", len(files), _PREINDEX_MAX_OPEN)
+            return 0
         log.info("LSP: pre-indexing %d in-scope file(s) at warmup ...", len(files))
         opened = 0
         for path in files:
             if self._did_open(path):
                 opened += 1
-        # Let clangd finish parsing the just-opened TUs before queries start, so
-        # the first question sees a settled index like every later one.
+        # Wait until clangd's index is actually usable before queries start, so
+        # the first question sees a settled index like every later one. clangd
+        # exposes no reliable "index done" LSP signal, so we POLL: repeatedly
+        # issue a cheap workspace/symbol for a symbol we know is in-tree and
+        # measure how fast it answers. While background indexing saturates the
+        # CPU, the query queues and is slow (or empty); once indexing drains, it
+        # returns quickly. We treat "resolves within _PREINDEX_PROBE_OK_S" as
+        # settled. This adapts to the rung's real size instead of a blind sleep
+        # that was far too short at ~7k TUs (every query then timed out). A hard
+        # ceiling (_PREINDEX_PROBE_MAX_S) bounds the wait if the probe never goes
+        # green; a proportional sleep is the fallback when no probe symbol is
+        # available.
         if opened:
             import time
-            time.sleep(_INDEX_SETTLE_S)
+            probe = self._pick_probe_symbol(files)
+            if probe is not None:
+                deadline = time.time() + _PREINDEX_PROBE_MAX_S
+                log.info("LSP: probing index readiness with symbol %r "
+                         "(ceiling %.0fs) ...", probe, _PREINDEX_PROBE_MAX_S)
+                ready = False
+                while time.time() < deadline:
+                    t0 = time.time()
+                    try:
+                        hits = self._workspace_symbol(probe) or []
+                    except Exception:  # noqa: BLE001  (timeout/transient while indexing)
+                        hits = []
+                    elapsed = time.time() - t0
+                    if hits and elapsed <= _PREINDEX_PROBE_OK_S:
+                        log.info("LSP: index ready (probe %r resolved in %.2fs)",
+                                 probe, elapsed)
+                        ready = True
+                        break
+                    time.sleep(2.0)
+                if not ready:
+                    log.warning("LSP: readiness probe did not go green within "
+                                "%.0fs; proceeding anyway (queries may be slow)",
+                                _PREINDEX_PROBE_MAX_S)
+            else:
+                # No usable probe symbol: fall back to a size-proportional sleep.
+                settle = min(_PREINDEX_SETTLE_MAX_S,
+                             max(_INDEX_SETTLE_S, opened * _PREINDEX_SETTLE_PER_FILE_S))
+                log.info("LSP: no probe symbol; waiting %.0fs for clangd to "
+                         "settle after opening %d file(s)", settle, opened)
+                time.sleep(settle)
         log.info("LSP: pre-index complete (%d file(s) opened)", opened)
         return opened
+
+    @staticmethod
+    def _pick_probe_symbol(files) -> "str | None":
+        """Pick a symbol known to exist in the opened tree, for the readiness
+        probe. Scans a few opened ``.c`` files for a top-level C function/struct
+        definition and returns its name. Returns ``None`` if nothing suitable is
+        found (caller then falls back to a timed sleep).
+
+        :param files: Iterable of in-scope absolute file paths (as opened).
+        :return: A symbol name present in the tree, or ``None``.
+        """
+        import re
+        # A plain top-level definition: `<type...> name(` or `struct name {`.
+        func_re = re.compile(r"^[A-Za-z_][\w\s\*]*?\b([A-Za-z_]\w{3,})\s*\(")
+        struct_re = re.compile(r"^(?:struct|union|enum)\s+([A-Za-z_]\w{3,})\s*\{")
+        checked = 0
+        for path in files:
+            if not path.endswith(".c"):
+                continue
+            checked += 1
+            if checked > 50:  # bound the scan; don't read the whole tree
+                break
+            try:
+                with open(path, encoding="utf-8", errors="ignore") as handle:
+                    for line in handle:
+                        if line[:1] in (" ", "\t", "#", "/", "*", "}", ")"):
+                            continue
+                        m = struct_re.match(line) or func_re.match(line)
+                        if m:
+                            name = m.group(1)
+                            if name not in ("if", "for", "while", "switch",
+                                            "return", "sizeof"):
+                                return name
+            except OSError:
+                continue
+        return None
 
     def _workspace_symbol(self, symbol: str):
         """Issue a raw ``workspace/symbol`` request (not wrapped by pylspclient).
@@ -243,6 +485,20 @@ class LspServer:
         :return: The raw list of SymbolInformation dicts (possibly empty/None).
         """
         return self._client.lsp_endpoint.call_method("workspace/symbol", query=symbol)
+
+    def _query_or_raise(self, symbol: str) -> list:
+        """Run :meth:`_workspace_symbol` and normalize the result to a list.
+
+        Lets ``TimeoutError`` (raised by pylspclient when a request exceeds
+        ``_LSP_TIMEOUT``) propagate so the caller can distinguish a genuine
+        empty result (``[]``) from a clangd stall, instead of both collapsing
+        to "symbol not found".
+
+        :param symbol: The symbol name to search for.
+        :return: List of hits (possibly empty).
+        :raises TimeoutError: If clangd does not answer within the timeout.
+        """
+        return self._workspace_symbol(symbol) or []
 
     def _did_open(self, path: str) -> bool:
         """Send ``textDocument/didOpen`` for ``path`` so clangd indexes it now.
@@ -340,8 +596,13 @@ class LspServer:
             return f"lsp unavailable: {exc}"
 
         try:
-            hits = self._workspace_symbol(symbol) or []
+            hits = self._query_or_raise(symbol)
+        except TimeoutError:
+            log.warning("LSP: workspace/symbol for %r timed out after %.0fs "
+                        "(clangd likely still indexing)", symbol, _LSP_TIMEOUT)
+            return "lsp query timeout"
         except Exception as exc:  # noqa: BLE001
+            log.warning("LSP: workspace/symbol for %r errored: %s", symbol, exc)
             return f"lsp query error: {exc}"
 
         if not hits:
@@ -359,22 +620,46 @@ class LspServer:
                 import time
                 time.sleep(_INDEX_SETTLE_S)
                 try:
-                    hits = self._workspace_symbol(symbol) or []
+                    hits = self._query_or_raise(symbol)
+                except TimeoutError:
+                    log.warning("LSP: retry workspace/symbol for %r timed out "
+                                "after %.0fs", symbol, _LSP_TIMEOUT)
+                    return "lsp query timeout"
                 except Exception as exc:  # noqa: BLE001
+                    log.warning("LSP: retry workspace/symbol for %r errored: %s",
+                                symbol, exc)
                     return f"lsp query error: {exc}"
 
         if not hits:
             return "symbol not found"
 
+        from ..ladder import active_scope, in_scope
+        scoped = active_scope() is not None
         blocks = []
-        for hit in hits[:_MAX_HITS]:
+        for hit in hits:
+            if len(blocks) >= _MAX_HITS:
+                break
             name = _get(hit, "name", symbol)
             location = _get(hit, "location", {}) or {}
             path = uri_to_path(_get(location, "uri", ""))
+            # Scope containment: clangd's index can return symbols defined in
+            # headers/files OUTSIDE the active rung (it indexes whatever it has
+            # parsed). Printing their source — or a path the model then can't
+            # read_file — would reveal that a larger tree exists. Drop any hit
+            # whose file is not in scope so the LSP tool respects the same
+            # ladder as grep/rg/read_file. Filtering before the _MAX_HITS cap
+            # means out-of-scope hits never crowd out valid in-scope ones.
+            if scoped and not in_scope(path):
+                continue
             start = _get(_get(location, "range", {}) or {}, "start", {}) or {}
             line = _get(start, "line", 0) or 0
             snippet = _definition_snippet(path, line)
-            blocks.append(f"[{path}:{line + 1}] {name}\n{snippet}")
+            rel = _rel_to_repo(path)
+            blocks.append(f"[{rel}:{line + 1}] {name}\n{snippet}")
+        if not blocks:
+            # Every hit was out of scope (or none) -> indistinguishable from a
+            # real miss, so a reduced rung looks like a smaller kernel.
+            return "symbol not found"
         return "\n---\n".join(blocks)
 
     def close(self) -> None:
@@ -406,6 +691,32 @@ class LspServer:
                     process.kill()
                 except Exception:  # noqa: BLE001
                     pass
+        # Remove the temp synthetic-compile-DB dir (it lives outside the repo).
+        db_dir, self._compile_db_dir = self._compile_db_dir, None
+        if db_dir:
+            import shutil
+            shutil.rmtree(db_dir, ignore_errors=True)
+
+
+def _rel_to_repo(path: str) -> str:
+    """Return ``path`` relative to the target repo root when possible.
+
+    Keeps LSP output paths short and consistent with ``read_file`` (which prints
+    and accepts repo-relative paths), instead of leaking the absolute checkout
+    location in every ``[path:line]`` header.
+
+    :param path: An absolute (or already-relative) file path.
+    :return: The repo-relative path, or the input unchanged if it is outside.
+    """
+    if not path:
+        return path
+    repo = os.path.abspath(config.TARGET_REPO)
+    try:
+        if os.path.isabs(path) and (path == repo or path.startswith(repo + os.sep)):
+            return os.path.relpath(path, repo)
+    except ValueError:
+        pass
+    return path
 
 
 def _get(obj, key, default=None):

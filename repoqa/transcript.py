@@ -21,9 +21,14 @@ class Transcript:
         Ignored when ``path`` is given.
     :param path: Explicit output file path (overrides the timestamped default).
         Its parent directory is created if missing.
+    :param append: When ``False`` (default), an existing file at ``path`` is
+        truncated first so a re-run REPLACES the old transcript instead of
+        appending duplicate ``meta``/question records. Set ``True`` to resume a
+        partially-written cell (keep prior records and append new ones).
     """
 
-    def __init__(self, *, directory: str = "logs", path: str = None):
+    def __init__(self, *, directory: str = "logs", path: str = None,
+                 append: bool = False):
         if path:
             parent = os.path.dirname(os.path.abspath(path))
             os.makedirs(parent, exist_ok=True)
@@ -31,6 +36,13 @@ class Transcript:
         else:
             os.makedirs(directory, exist_ok=True)
             self.path = os.path.join(directory, f"run_{datetime.now():%Y%m%d_%H%M%S}.jsonl")
+        # Re-running a cell must REPLACE the old transcript, not append to it:
+        # appending left two ``meta`` records and duplicate questions in the
+        # same file (and made ``grep -c`` progress checks double-count). Unless
+        # explicitly resuming (``append=True``), truncate any existing file now
+        # so the run starts from a clean slate.
+        if not append and os.path.exists(self.path):
+            open(self.path, "w", encoding="utf-8").close()
 
     def record(self, obj: dict) -> None:
         """Append one JSON object as a line.

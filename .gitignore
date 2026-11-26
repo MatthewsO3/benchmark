@@ -13,5 +13,15 @@ __pycache__/
 .qdrant_cache/
 .rg_index_cache/
 /logs
-/data
 ladder.json
+
+# Data: ignore the large/generated bits but VERSION the benchmark's own QA
+# dataset so the questions/ladder/subsystems are reproducible from the repo.
+/data/*
+!/data/linux-kernel-qa/
+/data/linux-kernel-qa/*
+!/data/linux-kernel-qa/*.yaml
+!/data/linux-kernel-qa/*.jsonl
+!/data/linux-kernel-qa/*.md
+/obf_out/
+/data

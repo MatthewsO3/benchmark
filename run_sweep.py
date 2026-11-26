@@ -1,8 +1,12 @@
-"""Run the benchmark for a range of round budgets ``n`` back-to-back.
+"""Run the benchmark for a range of open-loop round-cap values ``n`` back-to-back.
 
-Runs ``run_benchmark`` once per ``n`` in ``[1..max]`` without manual babysitting,
-saving each run's transcript as ``logs/sweep_<timestamp>/n{k}.jsonl`` and a
-``sweep.json`` manifest, then draws a comparison chart across all ``n``.
+The agent loop is open: the model calls its tool as many times as it wants and
+stops on its own, with ``n`` acting only as a SAFETY CAP on tool-call rounds.
+This sweep runs ``run_benchmark`` once per cap ``n`` in ``[1..max]`` without
+manual babysitting — so you can see whether a tighter cap changes behaviour (it
+only bites when the agent would otherwise have kept going) — saving each run's
+transcript as ``logs/sweep_<timestamp>/n{k}.jsonl`` and a ``sweep.json``
+manifest, then drawing a comparison chart across all ``n``.
 
 Usage::
 
