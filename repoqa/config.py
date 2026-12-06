@@ -58,7 +58,9 @@ AGENT_MAX_TOKENS = int(os.getenv("AGENT_MAX_TOKENS", "4096"))
 #: answerer runs with thinking DISABLED (see :data:`ANSWERER_ENABLE_THINKING`),
 #: so it never spends the whole budget inside a ``<think>`` block and returns a
 #: blank answer; the cap only needs to cover the single word plus any stray
-#: wrapper text. Raised from the old 512 as a safety margin.
+#: wrapper text. Raised from the old 512 as a safety margin. The answerer now
+#: emits a small JSON object with an evidence list (not a single word), so the
+#: default leaves room for several file:line citations without truncation.
 ANSWERER_MAX_TOKENS = int(os.getenv("ANSWERER_MAX_TOKENS", "2048"))
 
 #: Whether the answerer may emit a chain-of-thought. The answerer only has to
@@ -180,14 +182,25 @@ SYSTEM_PROMPT = (
 )
 
 #: System prompt for the answerer call: fresh session, full context in, no
-#: tools, a single ``yes``/``no`` word out. Also kept stable so it caches as a
-#: shared prefix; the variable context (question + reasoning + tool output) is
-#: supplied as the user message AFTER this, never ahead of it.
+#: tools. Returns a single JSON line {"answer": yes|no, "evidence": [...]}: the
+#: binary verdict plus the source locations that justify it (for checking the
+#: model answered for the right reasons). Kept stable so it caches as a shared
+#: prefix; the variable context (question + reasoning + tool output) is supplied
+#: as the user message AFTER this, never ahead of it.
 ANSWERER_SYSTEM_PROMPT = (
     "You are given a question about a C codebase and the full context another "
     "agent gathered from the source (its reasoning and tool output). Decide the "
     "answer using ONLY that context; do not rely on outside knowledge. The "
-    "answer is strictly binary. Output exactly one lowercase word and nothing "
-    "else: \"yes\" or \"no\". No punctuation, no explanation, no other text. "
-    "If the context is insufficient to confirm the statement, answer \"no\"."
+    "answer is strictly binary.\n\n"
+    "Output a single line of JSON and nothing else, with exactly two keys:\n"
+    '  {"answer": "yes"|"no", "evidence": ["<path>:<line>", ...]}\n\n'
+    "- \"answer\" must be exactly \"yes\" or \"no\" (lowercase). If the context "
+    "is insufficient to confirm the statement, answer \"no\".\n"
+    "- \"evidence\" is the list of source locations that justify the answer, "
+    "taken from the agent's context, each as a file path and line (or line "
+    "range), e.g. \"fs/open.c:1375\" or \"fs/open.c:1776-1777\". Use the exact "
+    "file paths as they appear in the context. If no concrete location "
+    "supports the answer, use an empty list [].\n\n"
+    "Output only the JSON object: no markdown fences, no explanation, no other "
+    "text, on a single line."
 )

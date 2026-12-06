@@ -38,6 +38,55 @@ _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 #: reasoning block). Scored as its own "invalid" bucket, never as a wrong "no".
 INVALID_ANSWER = ""
 
+#: A JSON object embedded anywhere in the answerer output (tolerates stray
+#: prose, markdown fences, or a trailing newline around the object).
+_JSON_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
+def parse_answerer(text: str) -> tuple[str, list]:
+    """Parse the answerer's output into (verdict, evidence_list).
+
+    The answerer is asked to emit a single JSON line
+    ``{"answer": "yes"|"no", "evidence": ["path:line", ...]}``. This parser is
+    deliberately lenient so a format slip never costs a valid verdict:
+
+    1. Try to find and parse a JSON object; if it yields an ``answer`` that
+       normalizes to yes/no, use it and take ``evidence`` (a list of strings).
+    2. Otherwise fall back to :func:`normalize_answer` on the raw text (so a
+       bare ``yes``/``no``, or one wrapped in reasoning, still scores), with no
+       evidence.
+
+    :param text: Raw answerer output.
+    :return: ``(verdict, evidence)`` where verdict is ``"yes"``/``"no"``/``""``
+        (``""`` = invalid) and evidence is a list of ``"path:line"`` strings
+        (possibly empty).
+    """
+    import json
+
+    if text:
+        stripped = _THINK_RE.sub("", text)
+        stripped = _OPEN_THINK_RE.sub("", stripped)
+        match = _JSON_OBJ_RE.search(stripped)
+        if match:
+            try:
+                obj = json.loads(match.group(0))
+            except (ValueError, TypeError):
+                obj = None
+            if isinstance(obj, dict) and "answer" in obj:
+                verdict = normalize_answer(str(obj.get("answer", "")))
+                ev = obj.get("evidence", [])
+                if not isinstance(ev, list):
+                    ev = [ev]
+                evidence = [str(e) for e in ev if str(e).strip()]
+                # A well-formed JSON object is authoritative: if its answer is
+                # not a clean yes/no it is invalid, rather than scraping a stray
+                # word out of the JSON text via the fallback below.
+                if verdict in ("yes", "no"):
+                    return verdict, evidence
+                return INVALID_ANSWER, evidence
+    # Fallback: no usable JSON verdict -> treat the whole output as a bare word.
+    return normalize_answer(text), []
+
 
 def normalize_answer(text: str) -> str:
     """Reduce raw model output to a single lowercase word.
@@ -123,6 +172,7 @@ class QuestionResult:
     tool_call_time_s: dict = field(default_factory=dict)
     tool_call_tokens: dict = field(default_factory=dict)
     reasoning_tokens: int = 0
+    answerer_evidence: list = field(default_factory=list)
 
 
 def answer_question(*, question: str, tool_name: str, client: LLMClient,
@@ -320,7 +370,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
     )
     usage = usage + answerer.usage
 
-    answer = normalize_answer(answerer.text)
+    answer, answerer_evidence = parse_answerer(answerer.text)
     answer_invalid = (answer == INVALID_ANSWER)
     latency_s = round(time.perf_counter() - start, 3)
     result = QuestionResult(
@@ -343,6 +393,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         tool_call_time_s=tool_call_time_s,
         tool_call_tokens={name: tu.as_dict() for name, tu in tool_call_tokens.items()},
         reasoning_tokens=usage.reasoning_tokens,
+        answerer_evidence=answerer_evidence,
     )
 
     # One self-contained JSONL record with everything the old text log held.
@@ -383,6 +434,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         "answerer": {
             "context": answerer.context,
             "output": answerer.text,
+            "evidence": answerer_evidence,
             "usage": answerer.usage.as_dict(),
         },
         "usage_total": usage.as_dict(),

@@ -12,6 +12,7 @@ import logging
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from . import config, configure_logging
 from .agent import answer_question, normalize_answer, QuestionResult
@@ -416,6 +417,55 @@ def _load_prior_results(log_path: str) -> dict:
     return prior
 
 
+def _harness_commit() -> str:
+    """Return the current git commit of the benchmark harness, or ``"unknown"``.
+
+    Records WHICH VERSION of the measuring code produced a run, so behavioral
+    differences between runs (e.g. an old yes/no answerer vs. the new
+    evidence-emitting one) are explainable from the data. A ``-dirty`` suffix
+    flags uncommitted local changes at run time.
+    """
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        sha = subprocess.run(
+            ["git", "-C", here, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        if not sha:
+            return "unknown"
+        dirty = subprocess.run(
+            ["git", "-C", here, "status", "--porcelain"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        return sha + ("-dirty" if dirty else "")
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def _machine() -> dict:
+    """Return a hardware/host identifier for the run.
+
+    Timing and cost metrics (latency, tool_time, index build) are hardware
+    dependent, so the host and GPU are recorded to tell apart runs that are not
+    timing-comparable. GPU name is best-effort (``None`` if torch/CUDA absent).
+    """
+    import socket
+    import platform
+    gpu = None
+    try:
+        import torch  # type: ignore
+        if torch.cuda.is_available():
+            gpu = torch.cuda.get_device_name(0)
+    except Exception:  # noqa: BLE001
+        gpu = None
+    return {
+        "hostname": socket.gethostname(),
+        "platform": platform.platform(),
+        "gpu": gpu,
+    }
+
+
 def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = None,
                   max_rounds: int = None, log_path: str = None,
                   tools: list = None, questions: list = None,
@@ -468,7 +518,14 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
     if not resume_active:
         transcript.meta(cache_mode=cache_mode, max_rounds=max_rounds,
                         questions_path=questions_path, total_questions=total,
-                        model=client.model, tools=tool_names, **meta_extra)
+                        model=client.model, tools=tool_names,
+                        temperature=config.LLM_TEMPERATURE,
+                        max_tokens={"agent": config.AGENT_MAX_TOKENS,
+                                    "answerer": config.ANSWERER_MAX_TOKENS},
+                        started_at=datetime.now().isoformat(timespec="seconds"),
+                        harness_commit=_harness_commit(),
+                        machine=_machine(),
+                        **meta_extra)
     _emit(f"CACHE_MODE = {cache_mode}")
     _emit(f"AGENT round safety cap = {max_rounds} (open loop: agent stops when done)")
     if meta_extra.get("rung"):
@@ -477,6 +534,7 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
     _emit(f"TOOLS = {tool_names}")
 
     summaries = {}
+    index_builds = {}  # tool -> index-build record (time, size) measured at warmup
     for tool_name in tool_names:
         print(f"\n########## TOOL: {tool_name} ##########", flush=True)
 
@@ -494,9 +552,14 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
                   "skipping warmup and API calls.")
         else:
             # Prime heavy one-time cost (index build / server start) so it does
-            # not pollute the first question's measured latency.
+            # not pollute the first question's measured latency, and CAPTURE the
+            # build time + index size directly (no more scraping .out logs).
             print(f"[{tool_name}] warming up...", flush=True)
-            warmup(tool_name)
+            index_build = warmup(tool_name)
+            index_builds[tool_name] = index_build
+            _emit(f"[{tool_name}] index build: status={index_build['status']} "
+                  f"time={index_build['build_time_s']}s "
+                  f"size={index_build['index_size_items']} {index_build['unit'] or ''}")
 
         for i, question in enumerate(questions, 1):
             if question.get("id") in done_ids:
@@ -529,6 +592,10 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
         summary = accumulator.summary(total_questions=total)
         if meta_extra:
             summary = {**summary, **meta_extra}
+        # Attach the measured index-build cost (time + size) for this tool so
+        # it is in the transcript, not only in the console/.out log.
+        if tool_name in index_builds:
+            summary = {**summary, "index_build": index_builds[tool_name]}
         summaries[tool_name] = summary
 
     _print_summary_table(summaries)

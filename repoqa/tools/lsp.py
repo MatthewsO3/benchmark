@@ -57,12 +57,6 @@ _CLANGD_JOBS = int(os.getenv("LSP_CLANGD_JOBS", str(min(16, (os.cpu_count() or 4
 #: unboundedly. A fixed 2 s is far too little for thousands of kernel TUs.
 _PREINDEX_SETTLE_PER_FILE_S = 0.02
 _PREINDEX_SETTLE_MAX_S = float(os.getenv("LSP_PREINDEX_SETTLE_MAX_S", "600"))
-#: Hard ceiling (seconds) on the warmup readiness probe. The probe polls a known
-#: in-tree symbol until clangd resolves it quickly (index settled), rather than
-#: blindly sleeping; this caps how long we wait if the probe never goes green.
-_PREINDEX_PROBE_MAX_S = float(os.getenv("LSP_PREINDEX_PROBE_MAX_S", "600"))
-#: Seconds a probe query must return within to count as "index settled".
-_PREINDEX_PROBE_OK_S = float(os.getenv("LSP_PREINDEX_PROBE_OK_S", "3"))
 #: Upper bound on how many files the warmup will keep OPEN (didOpen) at once.
 #: Opening every TU of a huge rung (e.g. ~7k kernel files) is pathological: it
 #: leaves thousands of documents open and serializes every later
@@ -71,8 +65,8 @@ _PREINDEX_PROBE_OK_S = float(os.getenv("LSP_PREINDEX_PROBE_OK_S", "3"))
 #: and let the per-query candidate-file path (``_candidate_files`` + didOpen of
 #: the ~5 files that mention the symbol) resolve each lookup on demand -- proven
 #: fast (<=2 s cold) and AST-accurate at 7k files. At or below the cap we keep
-#: pre-opening (+ readiness probe) so small rungs still get a uniformly settled
-#: index across questions. Overridable via env.
+#: pre-opening (+ a short settle wait) so small rungs still get a uniformly
+#: settled index across questions. Overridable via env.
 _PREINDEX_MAX_OPEN = int(os.getenv("LSP_PREINDEX_MAX_OPEN", "2000"))
 
 
@@ -395,88 +389,22 @@ class LspServer:
         for path in files:
             if self._did_open(path):
                 opened += 1
-        # Wait until clangd's index is actually usable before queries start, so
+        # Let clangd finish parsing the just-opened TUs before queries start, so
         # the first question sees a settled index like every later one. clangd
-        # exposes no reliable "index done" LSP signal, so we POLL: repeatedly
-        # issue a cheap workspace/symbol for a symbol we know is in-tree and
-        # measure how fast it answers. While background indexing saturates the
-        # CPU, the query queues and is slow (or empty); once indexing drains, it
-        # returns quickly. We treat "resolves within _PREINDEX_PROBE_OK_S" as
-        # settled. This adapts to the rung's real size instead of a blind sleep
-        # that was far too short at ~7k TUs (every query then timed out). A hard
-        # ceiling (_PREINDEX_PROBE_MAX_S) bounds the wait if the probe never goes
-        # green; a proportional sleep is the fallback when no probe symbol is
-        # available.
+        # exposes no reliable "index done" LSP signal, so wait a bounded time
+        # proportional to the number of files opened. This is only reached for
+        # rungs at or below _PREINDEX_MAX_OPEN (larger rungs skip pre-open and
+        # use per-query candidate indexing), so the wait stays small and the
+        # old, working small-rung behavior is preserved.
         if opened:
             import time
-            probe = self._pick_probe_symbol(files)
-            if probe is not None:
-                deadline = time.time() + _PREINDEX_PROBE_MAX_S
-                log.info("LSP: probing index readiness with symbol %r "
-                         "(ceiling %.0fs) ...", probe, _PREINDEX_PROBE_MAX_S)
-                ready = False
-                while time.time() < deadline:
-                    t0 = time.time()
-                    try:
-                        hits = self._workspace_symbol(probe) or []
-                    except Exception:  # noqa: BLE001  (timeout/transient while indexing)
-                        hits = []
-                    elapsed = time.time() - t0
-                    if hits and elapsed <= _PREINDEX_PROBE_OK_S:
-                        log.info("LSP: index ready (probe %r resolved in %.2fs)",
-                                 probe, elapsed)
-                        ready = True
-                        break
-                    time.sleep(2.0)
-                if not ready:
-                    log.warning("LSP: readiness probe did not go green within "
-                                "%.0fs; proceeding anyway (queries may be slow)",
-                                _PREINDEX_PROBE_MAX_S)
-            else:
-                # No usable probe symbol: fall back to a size-proportional sleep.
-                settle = min(_PREINDEX_SETTLE_MAX_S,
-                             max(_INDEX_SETTLE_S, opened * _PREINDEX_SETTLE_PER_FILE_S))
-                log.info("LSP: no probe symbol; waiting %.0fs for clangd to "
-                         "settle after opening %d file(s)", settle, opened)
-                time.sleep(settle)
+            settle = min(_PREINDEX_SETTLE_MAX_S,
+                         max(_INDEX_SETTLE_S, opened * _PREINDEX_SETTLE_PER_FILE_S))
+            log.info("LSP: waiting %.0fs for clangd to settle after opening %d "
+                     "file(s)", settle, opened)
+            time.sleep(settle)
         log.info("LSP: pre-index complete (%d file(s) opened)", opened)
         return opened
-
-    @staticmethod
-    def _pick_probe_symbol(files) -> "str | None":
-        """Pick a symbol known to exist in the opened tree, for the readiness
-        probe. Scans a few opened ``.c`` files for a top-level C function/struct
-        definition and returns its name. Returns ``None`` if nothing suitable is
-        found (caller then falls back to a timed sleep).
-
-        :param files: Iterable of in-scope absolute file paths (as opened).
-        :return: A symbol name present in the tree, or ``None``.
-        """
-        import re
-        # A plain top-level definition: `<type...> name(` or `struct name {`.
-        func_re = re.compile(r"^[A-Za-z_][\w\s\*]*?\b([A-Za-z_]\w{3,})\s*\(")
-        struct_re = re.compile(r"^(?:struct|union|enum)\s+([A-Za-z_]\w{3,})\s*\{")
-        checked = 0
-        for path in files:
-            if not path.endswith(".c"):
-                continue
-            checked += 1
-            if checked > 50:  # bound the scan; don't read the whole tree
-                break
-            try:
-                with open(path, encoding="utf-8", errors="ignore") as handle:
-                    for line in handle:
-                        if line[:1] in (" ", "\t", "#", "/", "*", "}", ")"):
-                            continue
-                        m = struct_re.match(line) or func_re.match(line)
-                        if m:
-                            name = m.group(1)
-                            if name not in ("if", "for", "while", "switch",
-                                            "return", "sizeof"):
-                                return name
-            except OSError:
-                continue
-        return None
 
     def _workspace_symbol(self, symbol: str):
         """Issue a raw ``workspace/symbol`` request (not wrapped by pylspclient).
