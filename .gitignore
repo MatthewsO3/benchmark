@@ -25,3 +25,4 @@ ladder.json
 !/data/linux-kernel-qa/*.md
 /obf_out/
 /data
+/docs
