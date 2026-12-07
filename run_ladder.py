@@ -132,7 +132,10 @@ def main() -> None:
     parser.add_argument("--rung", required=True,
                         help="rung name from the ladder file, e.g. ladder_1")
     parser.add_argument("--tools", nargs="+", default=["grep_tool"],
-                        help="which tools to run (default: grep_tool)")
+                        help="which tools/conditions to run (default: grep_tool). "
+                             "A single tool is one cell; join two with '+' to run "
+                             "a PAIR condition where the model may use both plus "
+                             "read_file, e.g. grep_tool+lsp_tool")
     parser.add_argument("--ladder", default=_DEFAULT_LADDER,
                         help=f"ladder YAML (default: {_DEFAULT_LADDER})")
     parser.add_argument("--subsystems", default=_DEFAULT_SUBSYSTEMS,
@@ -234,23 +237,30 @@ def main() -> None:
     # Run each tool as its own cell -> its own transcript file, updating the
     # manifest after each completes (crash-safe: a dead run leaves the manifest
     # pointing only at finished cells).
-    for tool_name in args.tools:
-        cell_path = os.path.join(out_dir, f"{rung['name']}__{tool_name}.jsonl")
-        print(f"\n==== CELL: rung={rung['name']} tool={tool_name} -> {cell_path} ====")
+    # Run each tool/condition as its own cell -> its own transcript file,
+    # updating the manifest after each completes (crash-safe: a dead run leaves
+    # the manifest pointing only at finished cells). A condition may be a single
+    # tool ("grep_tool") or a '+'-joined pair ("grep_tool+lsp_tool"), in which
+    # case the model may use both primaries plus read_file in one loop.
+    for condition in args.tools:
+        primary_names = condition.split("+")
+        tool_key = "+".join(primary_names)  # normalized cell label
+        cell_path = os.path.join(out_dir, f"{rung['name']}__{tool_key}.jsonl")
+        print(f"\n==== CELL: rung={rung['name']} tool={tool_key} -> {cell_path} ====")
         summaries = run_benchmark(
             questions=rung_questions,
             questions_path=args.questions,
-            tools=[tool_name],
+            tools=[primary_names],
             cache_mode=args.cache,
             max_rounds=args.max_rounds,
             log_path=cell_path,
             meta_extra=meta_extra,
             resume=args.resume,
         )
-        summary = summaries.get(tool_name, {})
+        summary = summaries.get(tool_key, {})
         _upsert_cell(manifest, {
             "rung": rung["name"],
-            "tool": tool_name,
+            "tool": tool_key,
             "path": os.path.relpath(cell_path, out_dir),
             "ch_loc": rung_size.get("ch_loc"),
             "ch_files": rung_size.get("ch_files"),

@@ -18,7 +18,7 @@ from . import config, configure_logging
 from .agent import answer_question, normalize_answer, QuestionResult
 from .llm import LLMClient
 from .transcript import Transcript
-from .tools import TOOL_NAMES, warmup
+from .tools import TOOL_NAMES, warmup, warmup_condition
 from .usage import TokenUsage
 
 log = logging.getLogger("repoqa.benchmark")
@@ -534,9 +534,12 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
     _emit(f"TOOLS = {tool_names}")
 
     summaries = {}
-    index_builds = {}  # tool -> index-build record (time, size) measured at warmup
-    for tool_name in tool_names:
-        print(f"\n########## TOOL: {tool_name} ##########", flush=True)
+    index_builds = {}  # condition -> list of index-build records (one per primary)
+    for condition in tool_names:
+        # A condition is one primary tool (str) or a pair/combo (list of names).
+        primary_names = [condition] if isinstance(condition, str) else list(condition)
+        tool_key = "+".join(primary_names)  # stable hashable label for this cell
+        print(f"\n########## TOOL: {tool_key} ##########", flush=True)
 
         accumulator = ToolAccumulator()
         # Fold already-recorded questions into the accumulator first (resume).
@@ -548,26 +551,27 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
 
         pending = [q for q in questions if q.get("id") not in done_ids]
         if not pending:
-            _emit(f"[{tool_name}] all {total} questions already done; "
+            _emit(f"[{tool_key}] all {total} questions already done; "
                   "skipping warmup and API calls.")
         else:
-            # Prime heavy one-time cost (index build / server start) so it does
-            # not pollute the first question's measured latency, and CAPTURE the
-            # build time + index size directly (no more scraping .out logs).
-            print(f"[{tool_name}] warming up...", flush=True)
-            index_build = warmup(tool_name)
-            index_builds[tool_name] = index_build
-            _emit(f"[{tool_name}] index build: status={index_build['status']} "
-                  f"time={index_build['build_time_s']}s "
-                  f"size={index_build['index_size_items']} {index_build['unit'] or ''}")
+            # Prime heavy one-time cost (index build / server start) for EVERY
+            # primary in the condition so it does not pollute the first
+            # question's latency, and CAPTURE each build's time + size.
+            print(f"[{tool_key}] warming up...", flush=True)
+            builds = warmup_condition(primary_names)
+            index_builds[tool_key] = builds
+            for b in builds:
+                _emit(f"[{tool_key}] index build[{b['tool']}]: status={b['status']} "
+                      f"time={b['build_time_s']}s "
+                      f"size={b['index_size_items']} {b['unit'] or ''}")
 
         for i, question in enumerate(questions, 1):
             if question.get("id") in done_ids:
                 continue
-            print(f"\n--- [{tool_name}] [{i}/{total}] {question['id']} ---", flush=True)
+            print(f"\n--- [{tool_key}] [{i}/{total}] {question['id']} ---", flush=True)
             result = answer_question(
                 question=question["question"],
-                tool_name=tool_name,
+                tool_name=primary_names,
                 client=client,
                 transcript=transcript,
                 cache_mode=cache_mode,
@@ -592,11 +596,11 @@ def run_benchmark(*, questions_path: str = "questions.jsonl", cache_mode: str = 
         summary = accumulator.summary(total_questions=total)
         if meta_extra:
             summary = {**summary, **meta_extra}
-        # Attach the measured index-build cost (time + size) for this tool so
-        # it is in the transcript, not only in the console/.out log.
-        if tool_name in index_builds:
-            summary = {**summary, "index_build": index_builds[tool_name]}
-        summaries[tool_name] = summary
+        # Attach the measured index-build cost(s) for this condition so they are
+        # in the transcript, not only in the console/.out log.
+        if tool_key in index_builds:
+            summary = {**summary, "index_build": index_builds[tool_key]}
+        summaries[tool_key] = summary
 
     _print_summary_table(summaries)
 

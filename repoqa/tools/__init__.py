@@ -51,16 +51,19 @@ def get_tool(name: str):
         raise ValueError(f"unknown tool: {name}. available: {TOOL_NAMES}") from None
 
 
-def get_secondary_tools(name: str) -> list:
-    """Return the extra tools offered alongside the primary tool ``name``.
+def get_secondary_tools(name) -> list:
+    """Return the extra tools offered alongside the primary tool(s) ``name``.
 
     For grep/LSP/RAG this is the shared :func:`read_file`; for ``shell_tool``
-    it is empty.
+    it is empty. ``name`` may be a single tool name or a list of primary tool
+    names (a pair/combo condition): the shared read tool is offered iff ANY
+    primary in the set uses it, returned once (deduplicated).
 
-    :param name: The primary tool name.
+    :param name: A primary tool name, or a list of them.
     :return: List of additional langchain tool objects (possibly empty).
     """
-    return [SHARED_READ_TOOL] if name in _TOOLS_WITH_READ else []
+    names = [name] if isinstance(name, str) else list(name)
+    return [SHARED_READ_TOOL] if any(n in _TOOLS_WITH_READ for n in names) else []
 
 
 def warmup(name: str) -> dict:
@@ -143,3 +146,17 @@ def warmup(name: str) -> dict:
         rec["status"] = "online"
         rec["build_time_s"] = 0.0
     return rec
+
+
+def warmup_condition(names) -> list:
+    """Warm up every primary tool in a condition and return their build records.
+
+    A condition may be a single tool or a pair/combo (e.g. grep + lsp). Each
+    primary that owns an index (rg_index, rag, lsp) is built/primed and measured
+    separately, so the transcript records one index-build entry per primary.
+
+    :param names: A primary tool name, or a list of them.
+    :return: List of index-build records (one per primary), in order.
+    """
+    names = [names] if isinstance(names, str) else list(names)
+    return [warmup(n) for n in names]

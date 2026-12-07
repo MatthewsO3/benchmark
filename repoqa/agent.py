@@ -175,7 +175,7 @@ class QuestionResult:
     answerer_evidence: list = field(default_factory=list)
 
 
-def answer_question(*, question: str, tool_name: str, client: LLMClient,
+def answer_question(*, question: str, tool_name, client: LLMClient,
                     transcript: Transcript, cache_mode: str = None,
                     max_rounds: int = None, question_id: str = None,
                     expected: str = None, category: str = None) -> QuestionResult:
@@ -193,7 +193,10 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
     tool calls, and per-tool counts, local execution time, and token usage.
 
     :param question: The question to answer.
-    :param tool_name: Name of the single tool to use (``grep_tool`` etc.).
+    :param tool_name: The primary tool to use, as a single name (``"grep_tool"``)
+        or a list of names for a pair/combo condition
+        (``["grep_tool", "lsp_tool"]``). The model may call any of them plus the
+        shared ``read_file`` each round; metrics are broken down per actual tool.
     :param client: The :class:`~repoqa.llm.LLMClient` to use.
     :param transcript: The :class:`~repoqa.transcript.Transcript` to log to.
     :param cache_mode: ``"on"``/``"off"``; defaults to :data:`config.CACHE_MODE`.
@@ -201,18 +204,23 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         :data:`config.AGENT_MAX_ROUNDS`.
     :return: The :class:`QuestionResult`.
     """
-    tool = get_tool(tool_name)
+    # A condition is one or more primary tools. Normalize to a list, keep a
+    # stable composite label ("grep_tool+lsp_tool") for the condition identity.
+    primary_names = [tool_name] if isinstance(tool_name, str) else list(tool_name)
+    condition_label = "+".join(primary_names)
+    primary_tools = [get_tool(n) for n in primary_names]
     cache_mode = (cache_mode or config.CACHE_MODE).lower()
     max_rounds = max_rounds or config.AGENT_MAX_ROUNDS
 
-    # The primary (benchmarked) tool, plus any shared secondary tools offered
-    # alongside it (e.g. read_file for grep/lsp/rag; none for shell). Build a
-    # name -> tool map so a round can dispatch to whichever one the model picks.
-    secondary_tools = get_secondary_tools(tool_name)
-    callable_tools = {tool.name: tool}
+    # All primary (benchmarked) tools, plus any shared secondary tools offered
+    # alongside them (read_file if any primary uses it; none for shell-only).
+    # Build a name -> tool map so a round dispatches to whichever the model picks.
+    secondary_tools = get_secondary_tools(primary_names)
+    callable_tools = {t.name: t for t in primary_tools}
     for extra in secondary_tools:
         callable_tools[extra.name] = extra
-    tool_schemas = [convert_to_openai_tool(t) for t in (tool, *secondary_tools)]
+    tool_schemas = [convert_to_openai_tool(t)
+                    for t in (*primary_tools, *secondary_tools)]
 
     start = time.perf_counter()
 
@@ -246,11 +254,11 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         # tool (tool_choice="auto") every round and stops on its own when done;
         # max_rounds is only a safety cap.
         log.info("[%s] LLM call (agent round %d, cap %d, auto) model=%s",
-                 tool_name, round_no, max_rounds, client.model)
+                 condition_label, round_no, max_rounds, client.model)
         agent = client.call_agent(
             messages=messages,
             tool_schemas=tool_schemas,
-            tool_name=tool_name,
+            tool_name=primary_names[0],
             force=False,
         )
         usage = usage + agent.usage
@@ -279,7 +287,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
             round_entry["stopped_early"] = True
             rounds_log.append(round_entry)
             log.info("[%s] agent finished after %d tool-call round(s) (said done)",
-                     tool_name, rounds_used)
+                     condition_label, rounds_used)
             # Drop the trailing assistant turn that carried no tool call.
             messages.pop()
             break
@@ -292,7 +300,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         tool_call_tokens[called_name] = (
             tool_call_tokens.get(called_name, TokenUsage()) + agent.usage
         )
-        log.info("[%s] round %d tool call %s args=%s", tool_name, round_no,
+        log.info("[%s] round %d tool call %s args=%s", condition_label, round_no,
                  agent.tool_name, agent.tool_args)
         called_tool = callable_tools.get(agent.tool_name)
         if called_tool is None:
@@ -302,7 +310,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
                             f"available: {sorted(callable_tools)}")
             round_entry["tool_error"] = round_output
             log.warning("[%s] round %d named unknown tool %r",
-                        tool_name, round_no, agent.tool_name)
+                        condition_label, round_no, agent.tool_name)
         else:
             tool_start = time.perf_counter()
             try:
@@ -314,10 +322,10 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
                 # so the model can correct itself on the next round.
                 round_output = f"tool error: invalid arguments {agent.tool_args!r}: {exc}"
                 round_entry["tool_error"] = str(exc)
-                log.warning("[%s] round %d tool call failed (%s)", tool_name, round_no, exc)
+                log.warning("[%s] round %d tool call failed (%s)", condition_label, round_no, exc)
             else:
                 log.info("[%s] round %d (%s) tool result: %d chars",
-                         tool_name, round_no, agent.tool_name, len(round_output))
+                         condition_label, round_no, agent.tool_name, len(round_output))
             # Local tool execution time ONLY (ripgrep/Qdrant/clangd/subprocess).
             # Deliberately excludes the LLM API round-trip and any rate-limit
             # backoff, which live in the client calls outside this block.
@@ -341,7 +349,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         # Loop exhausted the safety cap without the agent saying "done".
         hit_cap = True
         log.warning("[%s] hit safety cap of %d rounds without the agent "
-                    "stopping; proceeding to answerer", tool_name, max_rounds)
+                    "stopping; proceeding to answerer", condition_label, max_rounds)
 
     reasoning = "\n\n".join(reasoning_parts)
     report = "\n\n".join(content_parts)
@@ -362,7 +370,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
         f"TOOL CONTEXT:\n{tool_output or '(none)'}"
     )
     log.info("[%s] LLM call (answerer, no tools) after %d round(s)",
-             tool_name, rounds_used)
+             condition_label, rounds_used)
     answerer = client.call_answerer(
         system_prompt=config.ANSWERER_SYSTEM_PROMPT,
         context=context,
@@ -375,7 +383,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
     latency_s = round(time.perf_counter() - start, 3)
     result = QuestionResult(
         question=question,
-        tool=tool_name,
+        tool=condition_label,
         cache_mode=cache_mode,
         answer=answer,
         reasoning=reasoning,
@@ -411,7 +419,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
     transcript.question_record(record={
         "id": question_id,
         "category": category or "uncategorized",
-        "tool": tool_name,
+        "tool": condition_label,
         "cache_mode": cache_mode,
         "max_rounds": max_rounds,
         "rounds_used": rounds_used,
@@ -444,7 +452,7 @@ def answer_question(*, question: str, tool_name: str, client: LLMClient,
 
     log.info("[%s] answer=%r rounds=%d (cap %d) tool_calls=%d "
              "tokens(in/out/total)=%d/%d/%d cached=%d reasoning=%d cost=$%.6f time=%.2fs",
-             tool_name, result.answer, rounds_used, max_rounds, tool_calls,
+             condition_label, result.answer, rounds_used, max_rounds, tool_calls,
              result.usage.input_tokens, result.usage.output_tokens,
              result.usage.total_tokens, result.usage.cached_tokens,
              result.usage.reasoning_tokens, result.usage.cost_usd,
