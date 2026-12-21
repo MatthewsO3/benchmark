@@ -23,6 +23,7 @@ ladder.json
 !/data/linux-kernel-qa/*.yaml
 !/data/linux-kernel-qa/*.jsonl
 !/data/linux-kernel-qa/*.md
+!/data/linux-kernel-qa/*.html
+!/data/linux-kernel-qa/*.py
 /obf_out/
-/data
 /docs

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root { color-scheme: light; }
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font: 14px system-ui, sans-serif; }
+[hidden] { display: none !important; }
+</style>
+<title>Kernel Index Budget</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; headline numbers, rung table, then the per-subsystem ledger. */
+:root {
+  --bg: #fcfcfb; --panel: #f4f5f3; --fg: #0b0b0b; --fg2: #52514e; --muted: #8a8984; --rule: #e3e3df;
+  --s1: #2a78d6; --s2: #eb6834; --filler: #c9c8c2;
+  --sans: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #1a1a19; --panel: #232322; --fg: #f0efec; --fg2: #c3c2b7; --muted: #8f8e88; --rule: #34342f;
+  --s1: #3987e5; --s2: #d95926; --filler: #4a4a45; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #1a1a19; --panel: #232322; --fg: #f0efec; --fg2: #c3c2b7; --muted: #8f8e88; --rule: #34342f;
+  --s1: #3987e5; --s2: #d95926; --filler: #4a4a45; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.45; }
+.wrap { max-width: 1000px; margin: 0 auto; padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1 { font-size: 30px; font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font-size: 19px; font-weight: 600; margin: 0 0 4px; text-wrap: balance; }
+p { margin: 0; max-width: 68ch; color: var(--fg2); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.tile { background: var(--panel); border-radius: 6px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.tile .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg2); }
+.tile .v { font-family: var(--mono); font-size: 24px; font-weight: 500; }
+.tile .s { font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--fg2); align-items: center; }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+.controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--fg2); }
+.controls button { font: inherit; font-size: 13px; color: var(--fg); background: transparent; border: 1px solid var(--rule);
+  border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+.controls button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.controls button:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.ledger { display: grid; grid-template-columns: minmax(120px, 170px) 70px minmax(0, 1fr) 84px 44px 44px; column-gap: 10px;
+  font-size: 13px; align-items: center; }
+.ledger .hd { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+  padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.ledger .row { display: contents; }
+.ledger .row > * { padding-block: 3px; }
+.ledger .row:hover > * { background: var(--panel); }
+.ledger .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledger .gp { color: var(--muted); }
+.ledger .r { text-align: right; }
+.ledger .gh { grid-column: 1 / -1; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg2);
+  padding-top: 12px; border-bottom: 1px solid var(--rule); }
+.track { position: relative; height: 12px; }
+.bar { position: absolute; left: 0; top: 0; height: 12px; border-radius: 0 3px 3px 0; }
+.ticks { position: relative; height: 16px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ticks span { position: absolute; transform: translateX(-50%); }
+@media (max-width: 560px) {
+  .ledger { grid-template-columns: minmax(100px, 130px) minmax(0, 1fr) 62px 30px 30px; }
+  .ledger .gp { display: none; }
+  h1 { font-size: 24px; }
+}
+.rungtab { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rungtab th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 500;
+  text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.rungtab td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.rungtab td.r, .rungtab th.r { text-align: right; }
+.rungtab .adds { color: var(--fg2); font-size: 13px; min-width: 220px; }
+.rk { display: inline-block; font-family: var(--mono); font-size: 12px; font-weight: 500; padding: 1px 6px; border-radius: 3px;
+  border: 1px solid var(--fg2); color: var(--fg); }
+.scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <h1>Kernel Index Budget</h1>
+    <p>How the subsystem ladder cuts the Linux 7.2.9 C/H source into three nested codebases of about 190k, 1M and 4M lines.
+       All 100 QA questions are answerable from rung 1, and every rung asks all of them, so only the codebase grows.</p>
+  </header>
+  <section class="tiles" id="tiles"></section>
+  <section style="display:flex;flex-direction:column;gap:10px">
+    <div>
+      <h2>The ladder</h2>
+      <p>Each rung adds subsystems on top of the previous one. Subsystems added after rung 1 hold no answers: they are
+         distractor code that the agent must search through.</p>
+    </div>
+    <div class="scroll"><table class="rungtab" id="rungtab"></table></div>
+  </section>
+  <section style="display:flex;flex-direction:column;gap:10px">
+    <div>
+      <h2>Lines of C/H code per subsystem</h2>
+      <p>74 subsystems partition the whole tree. Bar length is logarithmic. <b>Rung</b> is the first rung that indexes the subsystem;
+         <b>Qs</b> is the number of questions tagged with it.</p>
+    </div>
+    <div class="controls" role="group" aria-label="Order">Order:
+      <button id="o-loc" aria-pressed="false">By size</button>
+      <button id="o-grp" aria-pressed="false">By area</button>
+      <button id="o-grow" aria-pressed="true">By rung</button>
+    </div>
+    <div class="legend"><span><span class="sw" style="background:var(--s1)"></span>has questions</span>
+      <span><span class="sw" style="background:var(--filler)"></span>no questions (distractor code)</span></div>
+    <div class="ledger" id="ledger"></div>
+  </section>
+</div>
+<script>
+const DATA = {"subs": [{"n": "sched", "g": "kernel", "loc": 81982, "files": 102, "mb": 2.31, "q": 0, "k": true, "r": 2}, {"n": "locking", "g": "kernel", "loc": 28654, "files": 69, "mb": 0.8, "q": 0, "k": true, "r": 3}, {"n": "futex", "g": "kernel", "loc": 6630, "files": 8, "mb": 0.19, "q": 9, "k": true, "r": 1}, {"n": "rcu", "g": "kernel", "loc": 30041, "files": 36, "mb": 0.99, "q": 0, "k": true, "r": 3}, {"n": "time", "g": "kernel", "loc": 32919, "files": 74, "mb": 0.95, "q": 0, "k": true, "r": 2}, {"n": "irq", "g": "kernel", "loc": 21523, "files": 44, "mb": 0.61, "q": 0, "k": true, "r": 2}, {"n": "cgroup", "g": "kernel", "loc": 21919, "files": 24, "mb": 0.6, "q": 0, "k": true, "r": 2}, {"n": "module", "g": "kernel", "loc": 9485, "files": 25, "mb": 0.26, "q": 0, "k": true, "r": 2}, {"n": "dma-mapping", "g": "kernel", "loc": 9386, "files": 18, "mb": 0.27, "q": 0, "k": true, "r": 2}, {"n": "bpf", "g": "kernel", "loc": 109901, "files": 101, "mb": 3.17, "q": 0, "k": true, "r": 3}, {"n": "tracing", "g": "kernel", "loc": 173364, "files": 354, "mb": 4.49, "q": 0, "k": true, "r": null}, {"n": "perf-events", "g": "kernel", "loc": 25434, "files": 13, "mb": 0.66, "q": 0, "k": true, "r": null}, {"n": "power", "g": "kernel", "loc": 17154, "files": 33, "mb": 0.47, "q": 0, "k": true, "r": 3}, {"n": "printk", "g": "kernel", "loc": 13192, "files": 17, "mb": 0.39, "q": 0, "k": true, "r": null}, {"n": "kernel-process", "g": "kernel", "loc": 28763, "files": 47, "mb": 0.76, "q": 32, "k": true, "r": 1}, {"n": "kernel-core", "g": "kernel", "loc": 93014, "files": 169, "mb": 2.52, "q": 0, "k": true, "r": 3}, {"n": "mm-slab", "g": "mm", "loc": 15412, "files": 6, "mb": 0.42, "q": 0, "k": true, "r": 2}, {"n": "mm-memcg", "g": "mm", "loc": 11021, "files": 5, "mb": 0.29, "q": 0, "k": true, "r": 2}, {"n": "mm-hugepage", "g": "mm", "loc": 22970, "files": 17, "mb": 0.64, "q": 0, "k": true, "r": 2}, {"n": "mm-page-alloc", "g": "mm", "loc": 26593, "files": 17, "mb": 0.78, "q": 0, "k": true, "r": 2}, {"n": "mm-reclaim", "g": "mm", "loc": 20586, "files": 15, "mb": 0.58, "q": 0, "k": true, "r": 2}, {"n": "mm-pagecache", "g": "mm", "loc": 20348, "files": 13, "mb": 0.59, "q": 9, "k": true, "r": 1}, {"n": "mm", "g": "mm", "loc": 142798, "files": 177, "mb": 3.98, "q": 0, "k": true, "r": 2}, {"n": "fs-exec", "g": "fs", "loc": 9609, "files": 19, "mb": 0.26, "q": 11, "k": true, "r": 1}, {"n": "fs-notify", "g": "fs", "loc": 10103, "files": 21, "mb": 0.29, "q": 5, "k": true, "r": 1}, {"n": "fs-proc", "g": "fs", "loc": 18454, "files": 36, "mb": 0.47, "q": 0, "k": true, "r": 3}, {"n": "fs-sysfs-kernfs", "g": "fs", "loc": 7812, "files": 14, "mb": 0.21, "q": 0, "k": true, "r": 2}, {"n": "fs-ext4", "g": "fs", "loc": 80833, "files": 58, "mb": 2.33, "q": 0, "k": true, "r": 3}, {"n": "fs-quota", "g": "fs", "loc": 7506, "files": 18, "mb": 0.22, "q": 0, "k": true, "r": 3}, {"n": "fs-btrfs", "g": "fs", "loc": 175168, "files": 144, "mb": 5.03, "q": 0, "k": true, "r": null}, {"n": "fs-xfs", "g": "fs", "loc": 227293, "files": 353, "mb": 6.27, "q": 0, "k": true, "r": null}, {"n": "fs-nfs", "g": "fs", "loc": 158634, "files": 202, "mb": 4.24, "q": 0, "k": true, "r": null}, {"n": "fs-other", "g": "fs", "loc": 886797, "files": 1309, "mb": 25.95, "q": 0, "k": true, "r": null}, {"n": "vfs", "g": "fs", "loc": 89769, "files": 111, "mb": 2.45, "q": 46, "k": true, "r": 1}, {"n": "block", "g": "block", "loc": 80214, "files": 118, "mb": 2.26, "q": 0, "k": true, "r": 2}, {"n": "io_uring", "g": "io_uring", "loc": 29334, "files": 90, "mb": 0.75, "q": 0, "k": true, "r": null}, {"n": "ipc", "g": "ipc", "loc": 10652, "files": 22, "mb": 0.27, "q": 11, "k": true, "r": 1}, {"n": "security-keys", "g": "security", "loc": 16490, "files": 54, "mb": 0.43, "q": 0, "k": true, "r": 3}, {"n": "security-selinux", "g": "security", "loc": 29319, "files": 57, "mb": 0.74, "q": 0, "k": true, "r": 3}, {"n": "security-other-lsm", "g": "security", "loc": 73154, "files": 166, "mb": 1.95, "q": 0, "k": true, "r": null}, {"n": "security-core", "g": "security", "loc": 13610, "files": 17, "mb": 0.4, "q": 6, "k": true, "r": 1}, {"n": "crypto", "g": "crypto", "loc": 157027, "files": 398, "mb": 5.18, "q": 0, "k": true, "r": 3}, {"n": "net-netfilter", "g": "net", "loc": 175628, "files": 561, "mb": 4.61, "q": 0, "k": true, "r": 3}, {"n": "net-ipv4", "g": "net", "loc": 120217, "files": 138, "mb": 3.22, "q": 0, "k": true, "r": 2}, {"n": "net-ipv6", "g": "net", "loc": 76787, "files": 90, "mb": 1.92, "q": 0, "k": true, "r": 3}, {"n": "net-netlink", "g": "net", "loc": 9836, "files": 11, "mb": 0.26, "q": 0, "k": true, "r": 3}, {"n": "net-sched", "g": "net", "loc": 70900, "files": 106, "mb": 1.8, "q": 0, "k": true, "r": 3}, {"n": "net-unix", "g": "net", "loc": 5385, "files": 8, "mb": 0.13, "q": 0, "k": true, "r": 2}, {"n": "net-packet", "g": "net", "loc": 5701, "files": 4, "mb": 0.14, "q": 0, "k": true, "r": 2}, {"n": "net-wireless", "g": "net", "loc": 187230, "files": 144, "mb": 5.57, "q": 0, "k": true, "r": null}, {"n": "net-core", "g": "net", "loc": 162625, "files": 323, "mb": 4.43, "q": 0, "k": true, "r": 2}, {"n": "net-other", "g": "net", "loc": 663363, "files": 1003, "mb": 17.53, "q": 0, "k": true, "r": 3}, {"n": "driver-core", "g": "drivers", "loc": 61228, "files": 111, "mb": 1.65, "q": 0, "k": true, "r": 2}, {"n": "drivers-pci", "g": "drivers", "loc": 183152, "files": 262, "mb": 5.13, "q": 0, "k": true, "r": 3}, {"n": "drivers-tty", "g": "drivers", "loc": 190821, "files": 232, "mb": 4.98, "q": 0, "k": true, "r": 3}, {"n": "drivers-char", "g": "drivers", "loc": 91609, "files": 203, "mb": 2.33, "q": 0, "k": true, "r": 3}, {"n": "drivers-input", "g": "drivers", "loc": 220720, "files": 474, "mb": 5.67, "q": 0, "k": true, "r": 3}, {"n": "drivers-gpu", "g": "drivers", "loc": 8341390, "files": 7762, "mb": 614.13, "q": 0, "k": true, "r": null}, {"n": "drivers-net", "g": "drivers", "loc": 5263442, "files": 6164, "mb": 150.1, "q": 0, "k": true, "r": null}, {"n": "drivers-media", "g": "drivers", "loc": 1569699, "files": 2786, "mb": 44.59, "q": 0, "k": true, "r": null}, {"n": "drivers-scsi", "g": "drivers", "loc": 1101774, "files": 896, "mb": 31.37, "q": 0, "k": true, "r": null}, {"n": "drivers-usb", "g": "drivers", "loc": 603384, "files": 884, "mb": 16.53, "q": 0, "k": true, "r": null}, {"n": "drivers-staging", "g": "drivers", "loc": 306903, "files": 1044, "mb": 8.79, "q": 0, "k": true, "r": null}, {"n": "drivers-other", "g": "drivers", "loc": 8235492, "files": 13530, "mb": 232.19, "q": 0, "k": true, "r": null}, {"n": "lib", "g": "lib", "loc": 270694, "files": 665, "mb": 7.84, "q": 0, "k": true, "r": 3}, {"n": "arch-x86", "g": "arch", "loc": 433337, "files": 1159, "mb": 12.04, "q": 0, "k": true, "r": 3}, {"n": "arch-arm64", "g": "arch", "loc": 166353, "files": 509, "mb": 5.31, "q": 0, "k": true, "r": null}, {"n": "arch-other", "g": "arch", "loc": 1592160, "files": 7509, "mb": 44.22, "q": 0, "k": true, "r": null}, {"n": "virt-kvm", "g": "virt", "loc": 19625, "files": 33, "mb": 0.56, "q": 0, "k": true, "r": null}, {"n": "sound", "g": "sound", "loc": 1712933, "files": 2912, "mb": 52.26, "q": 0, "k": true, "r": null}, {"n": "init", "g": "init", "loc": 5222, "files": 17, "mb": 0.13, "q": 0, "k": true, "r": null}, {"n": "include-common", "g": "include", "loc": 815217, "files": 4386, "mb": 26.93, "q": 0, "k": true, "r": null}, {"n": "tools", "g": "tools", "loc": 1387238, "files": 4891, "mb": 36.91, "q": 0, "k": false, "r": null}, {"n": "non-kernel", "g": "non-kernel", "loc": 93099, "files": 379, "mb": 2.32, "q": 0, "k": false, "r": null}], "order": [["futex"], ["kernel-process"], ["fs-exec"], ["ipc"], ["vfs"], ["mm-pagecache"], ["fs-notify"], ["security-core"], ["mm-memcg"], ["mm-reclaim"], ["mm-slab"], ["driver-core"], ["module"], ["mm-page-alloc"], ["dma-mapping"], ["mm"], ["mm-hugepage"], ["fs-sysfs-kernfs"], ["irq"], ["cgroup"], ["sched"], ["net-ipv4"], ["net-unix"], ["time"], ["net-packet"], ["block"], ["net-core"], ["net-netlink"], ["locking"], ["fs-quota"], ["security-keys"], ["power"], ["fs-proc"], ["lib"], ["kernel-core"], ["rcu"], ["net-ipv6"], ["crypto"], ["drivers-char"], ["fs-ext4"], ["net-netfilter"], ["security-selinux"], ["bpf"], ["drivers-pci"], ["net-sched"], ["arch-x86"], ["drivers-input"], ["drivers-tty"], ["net-other"], ["init"], ["printk"], ["virt-kvm"], ["perf-events"], ["io_uring"], ["security-other-lsm"], ["fs-nfs"], ["arch-arm64"], ["tracing"], ["fs-btrfs"], ["net-wireless"], ["fs-xfs"], ["drivers-staging"], ["drivers-usb"], ["include-common"], ["fs-other"], ["drivers-scsi"], ["drivers-media"], ["arch-other"], ["sound"], ["drivers-net"], ["drivers-other"], ["drivers-gpu"]], "nq": 100, "rungs": [{"name": "ladder_1", "k": 8, "loc": 189484}, {"name": "ladder_2", "k": 27, "loc": 1049260}, {"name": "ladder_3", "k": 49, "loc": 4024500}]};
+const subs = DATA.subs, byName = Object.fromEntries(subs.map(s => [s.n, s]));
+const kernelLoc = subs.filter(s => s.k).reduce((a, s) => a + s.loc, 0);
+const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 1 : 2) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
+const pct = n => (100 * n / kernelLoc).toFixed(n / kernelLoc < 0.01 ? 2 : 1) + '%';
+
+const rungs = DATA.rungs.map(r => ({ ...r, n: +r.name.split('_')[1] }));
+document.getElementById('tiles').innerHTML = rungs.map(r =>
+  `<div class="tile"><span class="k">Rung ${r.n}</span><span class="v">${fmt(r.loc)} LOC</span>
+   <span class="s">${r.k} subsystems, ${pct(r.loc)} of the kernel<br>${DATA.nq} questions</span></div>`).join('') +
+  `<div class="tile"><span class="k">Whole kernel</span><span class="v">${fmt(kernelLoc)} LOC</span>
+   <span class="s">${subs.filter(s => s.k).length} subsystems, tools and docs excluded</span></div>`;
+{
+  let prev = 0, html = `<thead><tr><th>Rung</th><th class="r">Subsystems</th><th class="r">C/H LOC</th><th class="r">Kernel share</th>
+    <th>Subsystems added on this rung</th></tr></thead><tbody>`;
+  for (const r of rungs) {
+    const added = DATA.order.slice(prev, r.k).map(([n]) => n);
+    html += `<tr><td><span class="rk">ladder_${r.n}</span></td><td class="r num">${r.k}</td><td class="r num">${fmt(r.loc)}</td>
+      <td class="r num">${pct(r.loc)}</td>
+      <td class="adds">${added.join(', ')}</td></tr>`;
+    prev = r.k;
+  }
+  document.getElementById('rungtab').innerHTML = html + '</tbody>';
+}
+
+
+const AREA = ['kernel', 'mm', 'fs', 'block', 'io_uring', 'ipc', 'security', 'crypto', 'net', 'drivers', 'lib', 'arch', 'virt', 'sound', 'init', 'include', 'tools', 'non-kernel'];
+const growIdx = Object.fromEntries(DATA.order.map(([n], i) => [n, i]));
+let mode = 'grow';
+function drawLedger() {
+  const L = document.getElementById('ledger');
+  const lo = Math.log10(1e3), hi = Math.log10(1e7);
+  const w = v => Math.max(1, (Math.log10(Math.max(v, 1e3)) - lo) / (hi - lo) * 100);
+  let rows = [...subs];
+  if (mode === 'loc') rows.sort((a, b) => b.loc - a.loc);
+  if (mode === 'grp') rows.sort((a, b) => AREA.indexOf(a.g) - AREA.indexOf(b.g) || b.loc - a.loc);
+  if (mode === 'grow') rows.sort((a, b) => (growIdx[a.n] ?? 999) - (growIdx[b.n] ?? 999));
+  let html = `<div class="hd">Subsystem</div><div class="hd gp">Area</div>
+    <div class="hd"><div class="ticks">${[1e3, 1e4, 1e5, 1e6, 1e7].map(v => `<span style="left:${w(v)}%">${fmt(v)}</span>`).join('')}</div></div>
+    <div class="hd r">LOC</div><div class="hd r">Rung</div><div class="hd r">Qs</div>`;
+  let g = null;
+  for (const s of rows) {
+    if (mode === 'grp' && s.g !== g) { g = s.g; html += `<div class="gh">${g}</div>`; }
+    if (mode === 'grow' && (s.r ?? 0) !== g) { g = s.r ?? 0;
+      html += `<div class="gh">${g ? 'Rung ' + g + (g > 1 ? ' adds' : '') : 'Beyond rung 3: distractor code only'}</div>`; }
+    html += `<div class="row" title="${s.n}: ${s.loc.toLocaleString()} lines in ${s.files.toLocaleString()} .c/.h files, ${s.mb} MB">
+      <div class="nm">${s.n}</div><div class="gp">${s.g}</div>
+      <div class="track"><div class="bar" style="width:${w(s.loc)}%;background:${s.q ? 'var(--s1)' : 'var(--filler)'}"></div></div>
+      <div class="r num">${fmt(s.loc)}</div><div class="r num">${s.r ?? '<span style="color:var(--muted)">-</span>'}</div><div class="r num">${s.q || '<span style="color:var(--muted)">0</span>'}</div></div>`;
+  }
+  L.innerHTML = html;
+}
+for (const [id, m] of [['o-loc', 'loc'], ['o-grp', 'grp'], ['o-grow', 'grow']]) {
+  document.getElementById(id).addEventListener('click', () => {
+    mode = m; document.querySelectorAll('.controls button').forEach(b => b.setAttribute('aria-pressed', String(b.id === id)));
+    drawLedger();
+  });
+}
+drawLedger();
+</script>
+</body>
+</html>

@@ -50,8 +50,9 @@ The ladder is driven by three data files in `data/linux-kernel-qa/`:
   growing set of subsystems asking the same 100 questions.
 - `subsystems.yaml` — the 74 subsystems, their file-path patterns (priority
   ordered), and sizes.
-- `linux-kernel-qa.jsonl` — the question set (q1..q414; each rung uses the
-  100-question subset answerable within rung 1).
+- `linux-kernel-qa.jsonl`: the 100-question set (q1..q100), all answerable
+  within rung 1; each question also carries canonical `evidence` and
+  `gold_context` line ranges (see `data/linux-kernel-qa/README.md`).
 
 ### `run_ladder.py` — run one rung over one or more tools
 

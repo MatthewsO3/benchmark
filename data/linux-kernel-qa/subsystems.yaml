@@ -1,0 +1,2020 @@
+# Linux 7.2.9 subsystem partition, sizes, and question index.
+kernel:
+  version: 7.2.9
+  source_tree: /usr/src/linux
+questions_file: linux-kernel-qa.jsonl
+notes:
+  partition: 'Every regular file of the tree belongs to exactly one subsystem. Subsystems are listed in priority
+    order: a file belongs to the FIRST subsystem with a matching path pattern, so a broad pattern (e.g. "net/")
+    only receives files that no earlier subsystem claimed. A pattern ending in "/" covers the whole subtree; "*"
+    and "?" never cross "/". Shared headers under include/ are attributed to the subsystem that implements them;
+    the rest falls into include-common.'
+  size: files/bytes count every file; ch_* count only .c and .h files (the question scope). ch_loc counts newlines,
+    ch_nonblank_loc counts non-blank lines. ch_loc_share_pct is the share of all kernel C/H lines (tools and non-kernel
+    excluded).
+  question_tags: 'Each question carries "subsystems": the subsystems owning the files cited as verified evidence
+    (the one holding the answer first), plus those the question explicitly involves. A question belongs in a reduced
+    tree iff all its subsystems are indexed.'
+  first_ladder_rung: The smallest rung of ladder-fixed.yaml that includes this subsystem; null
+    if no rung does.
+totals:
+  subsystems: 74
+  size:
+    files: 94753
+    bytes: 1616325186
+    ch_files: 63787
+    c_files: 36918
+    h_files: 26869
+    ch_loc: 37188031
+    ch_nonblank_loc: 32586362
+    ch_bytes: 1432025645
+  kernel_ch_loc: 35707694
+  questions: 100
+  questions_by_subsystem_count:
+    1: 73
+    2: 25
+    3: 2
+subsystems:
+- name: sched
+  group: kernel
+  description: 'Process scheduler: core, CFS/fair, RT, deadline, sched_ext, wait queues, completions.'
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [kernel/sched/, include/linux/sched.h, include/uapi/linux/sched.h, include/linux/sched/, include/uapi/linux/sched/,
+    include/linux/wait.h, include/uapi/linux/wait.h, include/linux/wait_bit.h, include/linux/swait.h, include/linux/completion.h,
+    include/linux/preempt.h, include/linux/sched_clock.h, include/linux/cpuset.h, include/linux/psi*.h]
+  size:
+    files: 103
+    bytes: 2307687
+    ch_files: 102
+    c_files: 35
+    h_files: 67
+    ch_loc: 81982
+    ch_nonblank_loc: 69818
+    ch_bytes: 2306092
+    ch_loc_share_pct: 0.23
+  top_dirs_by_ch_files:
+    kernel/sched: 50
+    include/linux/sched: 39
+    include/linux: 10
+    include/uapi/linux: 3
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: locking
+  group: kernel
+  description: 'Locking primitives: spinlocks, mutexes, rwsems, rtmutex, lockdep, seqlocks, qspinlock.'
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [kernel/locking/, include/asm-generic/qspinlock*, include/asm-generic/qrwlock*, include/asm-generic/mcs_spinlock.h,
+    include/linux/spinlock*.h, include/linux/mutex*.h, include/linux/rwsem.h, include/linux/rwlock*.h, include/linux/lockdep*.h,
+    include/linux/seqlock*.h, include/linux/percpu-rwsem.h, include/linux/rtmutex.h, include/linux/ww_mutex.h, include/linux/semaphore.h,
+    include/linux/local_lock*.h, include/linux/osq_lock.h, include/linux/lockref.h, include/linux/cleanup.h]
+  size:
+    files: 70
+    bytes: 801222
+    ch_files: 69
+    c_files: 21
+    h_files: 48
+    ch_loc: 28654
+    ch_nonblank_loc: 24658
+    ch_bytes: 799792
+    ch_loc_share_pct: 0.08
+  top_dirs_by_ch_files:
+    kernel/locking: 32
+    include/linux: 32
+    include/asm-generic: 5
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: futex
+  group: kernel
+  description: Fast userspace mutexes.
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [kernel/futex/, include/linux/futex.h, include/uapi/linux/futex.h]
+  size:
+    files: 9
+    bytes: 186921
+    ch_files: 8
+    c_files: 5
+    h_files: 3
+    ch_loc: 6630
+    ch_nonblank_loc: 5751
+    ch_bytes: 186809
+    ch_loc_share_pct: 0.019
+  top_dirs_by_ch_files:
+    kernel/futex: 6
+    include/uapi/linux: 1
+    include/linux: 1
+  questions:
+    total: 9
+    single_subsystem: 7
+    multi_subsystem: 2
+    ids: [q37, q38, q39, q40, q41, q88, q89, q90, q91]
+- name: rcu
+  group: kernel
+  description: Read-copy-update (tree RCU, SRCU, tasks RCU).
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [kernel/rcu/, include/linux/rcu*.h, include/linux/srcu*.h]
+  size:
+    files: 39
+    bytes: 1015642
+    ch_files: 36
+    c_files: 10
+    h_files: 26
+    ch_loc: 30041
+    ch_nonblank_loc: 26916
+    ch_bytes: 992353
+    ch_loc_share_pct: 0.084
+  top_dirs_by_ch_files:
+    kernel/rcu: 18
+    include/linux: 18
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: time
+  group: kernel
+  description: Timekeeping, timers, hrtimers, tick, POSIX/itimers.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [kernel/time/, include/linux/hrtimer*.h, include/linux/timer*.h, include/uapi/linux/timer*.h, include/linux/jiffies.h,
+    include/linux/ktime.h, include/linux/time.h, include/uapi/linux/time.h, include/linux/time32.h, include/linux/time64.h,
+    include/uapi/linux/time_types.h, include/linux/time_namespace.h, include/linux/timekeep*.h, include/linux/clocksource*.h,
+    include/linux/clockchips.h, include/linux/tick.h, include/linux/posix-timers*.h, include/linux/posix-clock.h,
+    include/linux/alarmtimer.h, include/linux/timex.h, include/uapi/linux/timex.h, include/linux/timerfd.h, include/uapi/linux/timerfd.h,
+    include/linux/delay.h]
+  size:
+    files: 78
+    bytes: 961825
+    ch_files: 74
+    c_files: 33
+    h_files: 41
+    ch_loc: 32919
+    ch_nonblank_loc: 28374
+    ch_bytes: 951091
+    ch_loc_share_pct: 0.092
+  top_dirs_by_ch_files:
+    kernel/time: 41
+    include/linux: 29
+    include/uapi/linux: 4
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: irq
+  group: kernel
+  description: Generic IRQ handling and softirqs.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [kernel/irq/, kernel/softirq.c, include/linux/irq.h, include/linux/irqdesc.h, include/linux/irqdomain*.h,
+    include/linux/irqflags*.h, include/linux/irqreturn.h, include/linux/irqnr.h, include/uapi/linux/irqnr.h, include/linux/irq_work.h,
+    include/linux/interrupt.h, include/linux/hardirq.h, include/linux/bottom_half.h, include/linux/msi.h]
+  size:
+    files: 46
+    bytes: 612184
+    ch_files: 44
+    c_files: 25
+    h_files: 19
+    ch_loc: 21523
+    ch_nonblank_loc: 18461
+    ch_bytes: 607514
+    ch_loc_share_pct: 0.06
+  top_dirs_by_ch_files:
+    kernel/irq: 29
+    include/linux: 13
+    kernel: 1
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: cgroup
+  group: kernel
+  description: Control groups core and controllers (cpuset, freezer, rdma, misc).
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [kernel/cgroup/, include/linux/cgroup*.h, include/uapi/linux/cgroup*.h]
+  size:
+    files: 25
+    bytes: 603681
+    ch_files: 24
+    c_files: 13
+    h_files: 11
+    ch_loc: 21919
+    ch_nonblank_loc: 18746
+    ch_bytes: 603280
+    ch_loc_share_pct: 0.061
+  top_dirs_by_ch_files:
+    kernel/cgroup: 15
+    include/linux: 8
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: module
+  group: kernel
+  description: Loadable module loader.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [kernel/module/, include/linux/module*.h, include/uapi/linux/module*.h, include/linux/moduleparam.h, include/linux/kmod.h]
+  size:
+    files: 27
+    bytes: 279752
+    ch_files: 25
+    c_files: 16
+    h_files: 9
+    ch_loc: 9485
+    ch_nonblank_loc: 8130
+    ch_bytes: 262228
+    ch_loc_share_pct: 0.027
+  top_dirs_by_ch_files:
+    kernel/module: 17
+    include/linux: 6
+    include/uapi/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: dma-mapping
+  group: kernel
+  description: DMA mapping API, direct mapping, swiotlb.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [kernel/dma/, include/linux/dma-mapping.h, include/linux/dma-direct.h, include/linux/dma-map-ops.h, include/linux/dma-direction.h,
+    include/linux/swiotlb.h]
+  size:
+    files: 20
+    bytes: 277546
+    ch_files: 18
+    c_files: 11
+    h_files: 7
+    ch_loc: 9386
+    ch_nonblank_loc: 8072
+    ch_bytes: 269692
+    ch_loc_share_pct: 0.026
+  top_dirs_by_ch_files:
+    kernel/dma: 13
+    include/linux: 5
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: bpf
+  group: kernel
+  description: 'BPF core: verifier, JIT-independent core, maps, helpers.'
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [kernel/bpf/, include/linux/bpf*.h, include/uapi/linux/bpf*.h, include/linux/btf*.h, include/uapi/linux/btf*.h,
+    include/linux/filter.h]
+  size:
+    files: 109
+    bytes: 3184156
+    ch_files: 101
+    c_files: 68
+    h_files: 33
+    ch_loc: 109901
+    ch_nonblank_loc: 95973
+    ch_bytes: 3174714
+    ch_loc_share_pct: 0.308
+  top_dirs_by_ch_files:
+    kernel/bpf: 79
+    include/linux: 18
+    include/uapi/linux: 4
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: tracing
+  group: kernel
+  description: Ftrace, tracepoints, trace events, kprobes.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [kernel/trace/, include/trace/, kernel/kprobes.c, kernel/tracepoint.c, include/linux/ftrace*.h, include/linux/trace*.h,
+    include/uapi/linux/trace*.h, include/linux/tracepoint*.h, include/linux/kprobes.h]
+  size:
+    files: 375
+    bytes: 4550517
+    ch_files: 354
+    c_files: 87
+    h_files: 267
+    ch_loc: 173364
+    ch_nonblank_loc: 143590
+    ch_bytes: 4488452
+    ch_loc_share_pct: 0.486
+  top_dirs_by_ch_files:
+    include/trace/events: 179
+    kernel/trace: 136
+    include/linux: 15
+    include/trace: 8
+    include/trace/stages: 8
+    include/trace/misc: 5
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: perf-events
+  group: kernel
+  description: perf events core.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [kernel/events/, include/linux/perf_event*.h, include/uapi/linux/perf_event*.h, include/linux/hw_breakpoint.h,
+    include/uapi/linux/hw_breakpoint.h, include/linux/uprobes.h]
+  size:
+    files: 14
+    bytes: 661469
+    ch_files: 13
+    c_files: 6
+    h_files: 7
+    ch_loc: 25434
+    ch_nonblank_loc: 21240
+    ch_bytes: 661241
+    ch_loc_share_pct: 0.071
+  top_dirs_by_ch_files:
+    kernel/events: 7
+    include/linux: 4
+    include/uapi/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: power
+  group: kernel
+  description: Power management core (suspend, hibernate) and energy model.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [kernel/power/, include/linux/suspend.h, include/linux/pm*.h, include/uapi/linux/pm*.h, include/linux/freezer.h]
+  size:
+    files: 35
+    bytes: 486828
+    ch_files: 33
+    c_files: 16
+    h_files: 17
+    ch_loc: 17154
+    ch_nonblank_loc: 14609
+    ch_bytes: 472109
+    ch_loc_share_pct: 0.048
+  top_dirs_by_ch_files:
+    kernel/power: 19
+    include/linux: 13
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: printk
+  group: kernel
+  description: Kernel log buffer and console printing.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [kernel/printk/, include/linux/printk.h, include/linux/console*.h, include/linux/kmsg_dump.h]
+  size:
+    files: 19
+    bytes: 389792
+    ch_files: 17
+    c_files: 8
+    h_files: 9
+    ch_loc: 13192
+    ch_nonblank_loc: 11506
+    ch_bytes: 389296
+    ch_loc_share_pct: 0.037
+  top_dirs_by_ch_files:
+    kernel/printk: 12
+    include/linux: 5
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: kernel-process
+  group: kernel
+  description: 'Process lifecycle and identity: fork, exit, signals, pids, ptrace, credentials, user namespaces,
+    rlimits, kthreads, task_work.'
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [kernel/fork.c, kernel/exit.c, kernel/exit.h, kernel/signal.c, kernel/pid*.c, kernel/ptrace.c, kernel/cred.c,
+    kernel/user_namespace.c, kernel/user.c, kernel/ucount.c, kernel/sys.c, kernel/kthread.c, kernel/task_work.c,
+    kernel/nsproxy.c, kernel/nstree.c, kernel/umh.c, kernel/groups.c, kernel/capability.c, kernel/uid16.*, kernel/vhost_task.c,
+    include/linux/pid*.h, include/uapi/linux/pid*.h, include/linux/signal*.h, include/uapi/linux/signal*.h, include/linux/cred.h,
+    include/linux/ptrace.h, include/uapi/linux/ptrace.h, include/linux/kthread.h, include/linux/task_work.h, include/linux/user_namespace.h,
+    include/linux/nsproxy.h, include/linux/resume_user_mode.h, include/linux/uidgid*.h, include/linux/resource.h,
+    include/uapi/linux/resource.h, include/linux/capability.h, include/uapi/linux/capability.h, include/linux/umh.h]
+  size:
+    files: 47
+    bytes: 755099
+    ch_files: 47
+    c_files: 20
+    h_files: 27
+    ch_loc: 28763
+    ch_nonblank_loc: 24766
+    ch_bytes: 755099
+    ch_loc_share_pct: 0.081
+  top_dirs_by_ch_files:
+    kernel: 22
+    include/linux: 19
+    include/uapi/linux: 6
+  questions:
+    total: 32
+    single_subsystem: 13
+    multi_subsystem: 19
+    ids: [q3, q19, q23, q24, q25, q26, q27, q28, q29, q30, q32, q33, q42, q43, q45, q47, q48, q51,
+      q52, q53, q54, q55, q56, q57, q58, q68, q74, q77, q80, q90, q91, q97]
+- name: kernel-core
+  group: kernel
+  description: 'Remaining core kernel: workqueues, SMP cross-calls, stop_machine, panic, kexec, sysctl, notifiers,
+    and the rest of kernel/.'
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [kernel/, include/linux/workqueue*.h, include/linux/smp.h, include/linux/stop_machine.h, include/linux/panic*.h,
+    include/linux/notifier.h, include/linux/kexec.h, include/uapi/linux/kexec.h, include/linux/sysctl.h, include/uapi/linux/sysctl.h,
+    include/linux/reboot.h, include/uapi/linux/reboot.h, include/linux/cpu.h, include/linux/cpuhotplug.h, include/linux/smpboot.h,
+    include/linux/kallsyms.h, include/linux/audit*.h, include/uapi/linux/audit*.h, include/linux/seccomp*.h, include/uapi/linux/seccomp*.h,
+    include/linux/static_call*.h, include/linux/jump_label*.h]
+  size:
+    files: 200
+    bytes: 2568350
+    ch_files: 169
+    c_files: 122
+    h_files: 47
+    ch_loc: 93014
+    ch_nonblank_loc: 80368
+    ch_bytes: 2520165
+    ch_loc_share_pct: 0.26
+  top_dirs_by_ch_files:
+    kernel: 91
+    include/linux: 23
+    kernel/debug: 11
+    kernel/liveupdate: 10
+    kernel/livepatch: 9
+    kernel/kcsan: 8
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: mm-slab
+  group: mm
+  description: Slab allocator (SLUB), kmalloc, mempools.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [mm/slub.c, mm/slab.h, mm/slab_common.c, mm/mempool.c, include/linux/slab.h, include/linux/mempool.h]
+  size:
+    files: 6
+    bytes: 419378
+    ch_files: 6
+    c_files: 3
+    h_files: 3
+    ch_loc: 15412
+    ch_nonblank_loc: 13007
+    ch_bytes: 419378
+    ch_loc_share_pct: 0.043
+  top_dirs_by_ch_files:
+    mm: 4
+    include/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: mm-memcg
+  group: mm
+  description: Memory cgroup controller and page counters.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [mm/memcontrol*.c, mm/page_counter.c, include/linux/memcontrol.h, include/linux/page_counter.h]
+  size:
+    files: 5
+    bytes: 289791
+    ch_files: 5
+    c_files: 3
+    h_files: 2
+    ch_loc: 11021
+    ch_nonblank_loc: 9315
+    ch_bytes: 289791
+    ch_loc_share_pct: 0.031
+  top_dirs_by_ch_files:
+    mm: 3
+    include/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: mm-hugepage
+  group: mm
+  description: Transparent huge pages, khugepaged, hugetlbfs pages.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [mm/huge_memory.c, mm/hugetlb*, mm/khugepaged.c, fs/hugetlbfs/, include/linux/huge_mm.h, include/linux/hugetlb*.h,
+    include/linux/khugepaged.h]
+  size:
+    files: 18
+    bytes: 635441
+    ch_files: 17
+    c_files: 9
+    h_files: 8
+    ch_loc: 22970
+    ch_nonblank_loc: 19834
+    ch_bytes: 635289
+    ch_loc_share_pct: 0.064
+  top_dirs_by_ch_files:
+    mm: 11
+    include/linux: 5
+    fs/hugetlbfs: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: mm-page-alloc
+  group: mm
+  description: Buddy page allocator, zones, vmstat, memory hotplug, compaction.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [mm/page_alloc.c, mm/mm_init.c, mm/memory_hotplug.c, mm/vmstat.c, mm/compaction.c, mm/page_isolation.c,
+    mm/show_mem.c, mm/internal.h, include/linux/gfp*.h, include/linux/mmzone.h, include/linux/vmstat.h, include/linux/memory_hotplug.h,
+    include/linux/compaction.h, include/linux/page-isolation.h, include/linux/pageblock-flags.h]
+  size:
+    files: 17
+    bytes: 779688
+    ch_files: 17
+    c_files: 7
+    h_files: 10
+    ch_loc: 26593
+    ch_nonblank_loc: 22898
+    ch_bytes: 779688
+    ch_loc_share_pct: 0.074
+  top_dirs_by_ch_files:
+    include/linux: 9
+    mm: 8
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: mm-reclaim
+  group: mm
+  description: Page reclaim, OOM killer, swap, workingset.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [mm/vmscan.c, mm/oom_kill.c, mm/swap*.c, mm/swap.h, mm/workingset.c, mm/zswap.c, mm/page_io.c, include/linux/swap*.h,
+    include/linux/oom.h, include/uapi/linux/oom.h, include/linux/zswap.h]
+  size:
+    files: 15
+    bytes: 583473
+    ch_files: 15
+    c_files: 8
+    h_files: 7
+    ch_loc: 20586
+    ch_nonblank_loc: 17573
+    ch_bytes: 583473
+    ch_loc_share_pct: 0.058
+  top_dirs_by_ch_files:
+    mm: 9
+    include/linux: 5
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: mm-pagecache
+  group: mm
+  description: Page cache, readahead, writeback accounting, backing devices, shmem/tmpfs.
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [mm/filemap.c, mm/readahead.c, mm/page-writeback.c, mm/backing-dev.c, mm/shmem*.c, mm/truncate.c, mm/fadvise.c,
+    include/linux/pagemap.h, include/linux/shmem_fs.h, include/linux/backing-dev*.h, include/linux/writeback.h]
+  size:
+    files: 13
+    bytes: 587470
+    ch_files: 13
+    c_files: 8
+    h_files: 5
+    ch_loc: 20348
+    ch_nonblank_loc: 17856
+    ch_bytes: 587470
+    ch_loc_share_pct: 0.057
+  top_dirs_by_ch_files:
+    mm: 8
+    include/linux: 5
+  questions:
+    total: 9
+    single_subsystem: 6
+    multi_subsystem: 3
+    ids: [q5, q6, q7, q71, q83, q84, q85, q86, q87]
+- name: mm
+  group: mm
+  description: 'Core virtual memory: page faults, VMAs, mmap/mprotect/mremap/mlock/madvise, GUP, rmap, vmalloc,
+    KSM, userfaultfd, MMU notifiers, and the rest of mm/.'
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [mm/, include/linux/mm.h, include/linux/mm_*.h, include/linux/mmap_lock.h, include/linux/mman.h, include/uapi/linux/mman.h,
+    include/linux/mmu_notifier.h, include/linux/rmap.h, include/linux/ksm.h, include/linux/userfaultfd_k.h, include/linux/vmalloc.h,
+    include/linux/page-flags*.h, include/linux/page_ref.h, include/linux/memremap.h, include/linux/highmem*.h, include/linux/migrate*.h,
+    include/linux/pgtable.h, include/linux/kasan*.h, include/linux/kmemleak.h, include/linux/memblock.h, include/linux/mempolicy.h,
+    include/uapi/linux/mempolicy.h]
+  size:
+    files: 188
+    bytes: 4051952
+    ch_files: 177
+    c_files: 126
+    h_files: 51
+    ch_loc: 142798
+    ch_nonblank_loc: 123277
+    ch_bytes: 3977459
+    ch_loc_share_pct: 0.4
+  top_dirs_by_ch_files:
+    mm: 102
+    include/linux: 28
+    mm/damon: 17
+    mm/kasan: 15
+    mm/kmsan: 8
+    mm/kfence: 4
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-exec
+  group: fs
+  description: Program execution and binary formats (exec, ELF loader).
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [fs/exec.c, fs/binfmt_*.c, fs/compat_binfmt_elf.c, include/linux/binfmts.h, include/uapi/linux/binfmts.h,
+    include/linux/elf*.h, include/uapi/linux/elf*.h]
+  size:
+    files: 19
+    bytes: 260846
+    ch_files: 19
+    c_files: 7
+    h_files: 12
+    ch_loc: 9609
+    ch_nonblank_loc: 8293
+    ch_bytes: 260846
+    ch_loc_share_pct: 0.027
+  top_dirs_by_ch_files:
+    include/linux: 8
+    fs: 7
+    include/uapi/linux: 4
+  questions:
+    total: 11
+    single_subsystem: 6
+    multi_subsystem: 5
+    ids: [q44, q45, q46, q47, q48, q49, q50, q82, q98, q99, q100]
+- name: fs-notify
+  group: fs
+  description: 'Filesystem notification: fsnotify, inotify, fanotify, dnotify.'
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [fs/notify/, include/linux/fsnotify*.h, include/linux/inotify.h, include/uapi/linux/inotify.h, include/linux/fanotify.h,
+    include/uapi/linux/fanotify.h, include/linux/dnotify.h]
+  size:
+    files: 29
+    bytes: 294171
+    ch_files: 21
+    c_files: 10
+    h_files: 11
+    ch_loc: 10103
+    ch_nonblank_loc: 8601
+    ch_bytes: 291645
+    ch_loc_share_pct: 0.028
+  top_dirs_by_ch_files:
+    fs/notify: 14
+    include/linux: 5
+    include/uapi/linux: 2
+  questions:
+    total: 5
+    single_subsystem: 2
+    multi_subsystem: 3
+    ids: [q8, q65, q66, q67, q68]
+- name: fs-proc
+  group: fs
+  description: procfs.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [fs/proc/, include/linux/proc_fs.h, include/linux/proc_ns.h]
+  size:
+    files: 38
+    bytes: 473802
+    ch_files: 36
+    c_files: 32
+    h_files: 4
+    ch_loc: 18454
+    ch_nonblank_loc: 15835
+    ch_bytes: 467977
+    ch_loc_share_pct: 0.052
+  top_dirs_by_ch_files:
+    fs/proc: 34
+    include/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-sysfs-kernfs
+  group: fs
+  description: sysfs and kernfs.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [fs/sysfs/, fs/kernfs/, include/linux/sysfs.h, include/linux/kernfs.h]
+  size:
+    files: 18
+    bytes: 211855
+    ch_files: 14
+    c_files: 10
+    h_files: 4
+    ch_loc: 7812
+    ch_nonblank_loc: 6660
+    ch_bytes: 210409
+    ch_loc_share_pct: 0.022
+  top_dirs_by_ch_files:
+    fs/sysfs: 6
+    fs/kernfs: 6
+    include/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-ext4
+  group: fs
+  description: ext4 filesystem and the jbd2 journaling layer.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [fs/ext4/, fs/jbd2/, include/linux/jbd2.h]
+  size:
+    files: 63
+    bytes: 2332949
+    ch_files: 58
+    c_files: 47
+    h_files: 11
+    ch_loc: 80833
+    ch_nonblank_loc: 71368
+    ch_bytes: 2327271
+    ch_loc_share_pct: 0.226
+  top_dirs_by_ch_files:
+    fs/ext4: 51
+    fs/jbd2: 6
+    include/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-quota
+  group: fs
+  description: Disk quota infrastructure.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [fs/quota/, include/linux/quota*.h, include/uapi/linux/quota*.h, include/linux/dqblk*.h, include/uapi/linux/dqblk*.h]
+  size:
+    files: 20
+    bytes: 217800
+    ch_files: 18
+    c_files: 7
+    h_files: 11
+    ch_loc: 7506
+    ch_nonblank_loc: 6727
+    ch_bytes: 215145
+    ch_loc_share_pct: 0.021
+  top_dirs_by_ch_files:
+    fs/quota: 11
+    include/linux: 5
+    include/uapi/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-btrfs
+  group: fs
+  description: Btrfs filesystem.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [fs/btrfs/, include/linux/btrfs*.h, include/uapi/linux/btrfs*.h]
+  size:
+    files: 146
+    bytes: 5037111
+    ch_files: 144
+    c_files: 77
+    h_files: 67
+    ch_loc: 175168
+    ch_nonblank_loc: 152947
+    ch_bytes: 5031215
+    ch_loc_share_pct: 0.491
+  top_dirs_by_ch_files:
+    fs/btrfs: 141
+    include/uapi/linux: 2
+    include/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-xfs
+  group: fs
+  description: XFS filesystem.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [fs/xfs/]
+  size:
+    files: 355
+    bytes: 6283932
+    ch_files: 353
+    c_files: 195
+    h_files: 158
+    ch_loc: 227293
+    ch_nonblank_loc: 200522
+    ch_bytes: 6268573
+    ch_loc_share_pct: 0.637
+  top_dirs_by_ch_files:
+    fs/xfs: 353
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-nfs
+  group: fs
+  description: NFS client, server, lockd.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [fs/nfs/, fs/nfsd/, fs/nfs_common/, fs/lockd/, include/linux/nfs*.h, include/uapi/linux/nfs*.h, include/linux/lockd/]
+  size:
+    files: 211
+    bytes: 4259167
+    ch_files: 202
+    c_files: 122
+    h_files: 80
+    ch_loc: 158634
+    ch_nonblank_loc: 139629
+    ch_bytes: 4239778
+    ch_loc_share_pct: 0.444
+  top_dirs_by_ch_files:
+    fs/nfs: 88
+    fs/nfsd: 56
+    fs/lockd: 27
+    include/linux: 13
+    include/uapi/linux: 10
+    fs/nfs_common: 7
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: fs-other
+  group: fs
+  description: All other filesystems and fs/ subdirectories (f2fs, smb, ocfs2, iomap, fuse, overlayfs, ...).
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [fs/*/]
+  size:
+    files: 1455
+    bytes: 26502053
+    ch_files: 1309
+    c_files: 915
+    h_files: 394
+    ch_loc: 886797
+    ch_nonblank_loc: 772896
+    ch_bytes: 25953020
+    ch_loc_share_pct: 2.483
+  top_dirs_by_ch_files:
+    fs/smb: 167
+    fs/ocfs2: 109
+    fs/nls: 55
+    fs/ntfs: 48
+    fs/afs: 47
+    fs/gfs2: 45
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: vfs
+  group: fs
+  description: 'Virtual filesystem layer: path lookup, dcache, inodes, superblocks, open/read/write, file tables,
+    fcntl/ioctl, locks, splice/pipes, eventpoll, mounts, char devices.'
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [fs/, include/linux/fs.h, include/uapi/linux/fs.h, include/linux/fs_*.h, include/linux/fs/, include/linux/dcache.h,
+    include/linux/namei.h, include/linux/file.h, include/linux/fdtable.h, include/linux/mount.h, include/uapi/linux/mount.h,
+    include/linux/path.h, include/linux/pipe_fs_i.h, include/linux/splice.h, include/linux/seq_file*.h, include/linux/eventpoll.h,
+    include/uapi/linux/eventpoll.h, include/linux/xattr.h, include/uapi/linux/xattr.h, include/linux/stat.h, include/uapi/linux/stat.h,
+    include/linux/fcntl.h, include/uapi/linux/fcntl.h, include/linux/cdev.h, include/linux/kernel_read_file.h, include/linux/buffer_head.h,
+    include/linux/iomap.h, include/linux/filelock.h, include/linux/mnt_*.h, include/linux/statfs.h, include/linux/dirent.h,
+    include/linux/eventfd.h, include/uapi/linux/eventfd.h, include/linux/aio*.h, include/uapi/linux/aio*.h]
+  size:
+    files: 114
+    bytes: 2476969
+    ch_files: 111
+    c_files: 65
+    h_files: 46
+    ch_loc: 89769
+    ch_nonblank_loc: 78488
+    ch_bytes: 2454878
+    ch_loc_share_pct: 0.251
+  top_dirs_by_ch_files:
+    fs: 68
+    include/linux: 33
+    include/uapi/linux: 8
+    include/linux/fs: 2
+  questions:
+    total: 46
+    single_subsystem: 30
+    multi_subsystem: 16
+    ids: [q3, q6, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22, q27, q35, q36,
+      q54, q57, q59, q60, q61, q62, q63, q64, q66, q69, q70, q71, q72, q73, q74, q75, q76, q77,
+      q78, q79, q80, q81, q82, q87, q96, q100]
+- name: block
+  group: block
+  description: 'Block layer: bio, blk-mq, I/O schedulers, partitions.'
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [block/, include/linux/blk*.h, include/uapi/linux/blk*.h, include/linux/bio*.h, include/linux/bvec.h, include/linux/sbitmap.h]
+  size:
+    files: 123
+    bytes: 2278287
+    ch_files: 118
+    c_files: 76
+    h_files: 42
+    ch_loc: 80214
+    ch_nonblank_loc: 69141
+    ch_bytes: 2256529
+    ch_loc_share_pct: 0.225
+  top_dirs_by_ch_files:
+    block: 75
+    block/partitions: 23
+    include/linux: 15
+    include/uapi/linux: 5
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: io_uring
+  group: io_uring
+  description: io_uring asynchronous I/O.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [io_uring/, include/linux/io_uring*.h, include/uapi/linux/io_uring*.h]
+  size:
+    files: 92
+    bytes: 756126
+    ch_files: 90
+    c_files: 43
+    h_files: 47
+    ch_loc: 29334
+    ch_nonblank_loc: 25004
+    ch_bytes: 754884
+    ch_loc_share_pct: 0.082
+  top_dirs_by_ch_files:
+    io_uring: 87
+    include/linux: 2
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: ipc
+  group: ipc
+  description: System V IPC and POSIX message queues.
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [ipc/, include/linux/ipc*.h, include/uapi/linux/ipc*.h, include/linux/msg.h, include/uapi/linux/msg.h,
+    include/linux/sem.h, include/uapi/linux/sem.h, include/linux/shm.h, include/uapi/linux/shm.h, include/uapi/linux/mqueue.h]
+  size:
+    files: 23
+    bytes: 274017
+    ch_files: 22
+    c_files: 11
+    h_files: 11
+    ch_loc: 10652
+    ch_nonblank_loc: 9203
+    ch_bytes: 273656
+    ch_loc_share_pct: 0.03
+  top_dirs_by_ch_files:
+    ipc: 12
+    include/uapi/linux: 5
+    include/linux: 5
+  questions:
+    total: 11
+    single_subsystem: 6
+    multi_subsystem: 5
+    ids: [q31, q32, q33, q34, q55, q92, q93, q94, q95, q96, q97]
+- name: security-keys
+  group: security
+  description: Kernel key retention service.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [security/keys/, include/keys/, include/linux/key*.h, include/uapi/linux/key*.h]
+  size:
+    files: 60
+    bytes: 443118
+    ch_files: 54
+    c_files: 27
+    h_files: 27
+    ch_loc: 16490
+    ch_nonblank_loc: 14197
+    ch_bytes: 434174
+    ch_loc_share_pct: 0.046
+  top_dirs_by_ch_files:
+    security/keys: 30
+    include/keys: 18
+    include/linux: 4
+    include/uapi/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: security-selinux
+  group: security
+  description: SELinux.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [security/selinux/, include/uapi/linux/selinux*.h]
+  size:
+    files: 60
+    bytes: 741235
+    ch_files: 57
+    c_files: 25
+    h_files: 32
+    ch_loc: 29319
+    ch_nonblank_loc: 25180
+    ch_bytes: 735965
+    ch_loc_share_pct: 0.082
+  top_dirs_by_ch_files:
+    security/selinux: 56
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: security-other-lsm
+  group: security
+  description: 'Other LSMs and integrity: AppArmor, Smack, TOMOYO, Landlock, IMA/EVM, Yama, ...'
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [security/*/]
+  size:
+    files: 199
+    bytes: 2011874
+    ch_files: 166
+    c_files: 105
+    h_files: 61
+    ch_loc: 73154
+    ch_nonblank_loc: 64114
+    ch_bytes: 1949288
+    ch_loc_share_pct: 0.205
+  top_dirs_by_ch_files:
+    security/apparmor: 51
+    security/integrity: 38
+    security/landlock: 30
+    security/ipe: 18
+    security/tomoyo: 17
+    security/smack: 5
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: security-core
+  group: security
+  description: LSM framework, commoncap, mmap_min_addr.
+  kernel_code: true
+  first_ladder_rung: 1
+  paths: [security/, include/linux/security.h, include/linux/lsm*.h, include/uapi/linux/lsm*.h]
+  size:
+    files: 20
+    bytes: 426881
+    ch_files: 17
+    c_files: 10
+    h_files: 7
+    ch_loc: 13610
+    ch_nonblank_loc: 12248
+    ch_bytes: 400899
+    ch_loc_share_pct: 0.038
+  top_dirs_by_ch_files:
+    security: 11
+    include/linux: 5
+    include/uapi/linux: 1
+  questions:
+    total: 6
+    single_subsystem: 3
+    multi_subsystem: 3
+    ids: [q1, q2, q3, q4, q8, q42]
+- name: crypto
+  group: crypto
+  description: Crypto API and algorithms, crypto library routines.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [crypto/, include/crypto/, lib/crypto/]
+  size:
+    files: 507
+    bytes: 6380871
+    ch_files: 398
+    c_files: 216
+    h_files: 182
+    ch_loc: 157027
+    ch_nonblank_loc: 142997
+    ch_bytes: 5178608
+    ch_loc_share_pct: 0.44
+  top_dirs_by_ch_files:
+    lib/crypto: 154
+    crypto: 129
+    include/crypto: 60
+    crypto/asymmetric_keys: 22
+    include/crypto/internal: 18
+    crypto/krb5: 9
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-netfilter
+  group: net
+  description: Netfilter hooks, conntrack, nftables, xtables.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [net/netfilter/, net/ipv4/netfilter/, net/ipv6/netfilter/, net/bridge/netfilter/, include/net/netfilter/,
+    include/linux/netfilter*.h, include/uapi/linux/netfilter*.h, include/linux/netfilter*/, include/uapi/linux/netfilter*/]
+  size:
+    files: 574
+    bytes: 4733452
+    ch_files: 561
+    c_files: 328
+    h_files: 233
+    ch_loc: 175628
+    ch_nonblank_loc: 149384
+    ch_bytes: 4611651
+    ch_loc_share_pct: 0.492
+  top_dirs_by_ch_files:
+    net/netfilter: 258
+    include/uapi/linux: 140
+    include/net/netfilter: 51
+    net/ipv6: 27
+    include/linux/netfilter: 26
+    net/ipv4: 25
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-ipv4
+  group: net
+  description: IPv4, TCP, UDP, ARP, routing, congestion control.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [net/ipv4/, include/net/ip.h, include/net/route.h, include/net/tcp*.h, include/net/inet*.h, include/net/udp*.h,
+    include/net/arp.h, include/net/icmp.h, include/net/ip_fib.h, include/linux/ip.h, include/uapi/linux/ip.h, include/linux/tcp.h,
+    include/uapi/linux/tcp.h, include/linux/udp.h, include/uapi/linux/udp.h, include/linux/in.h, include/uapi/linux/in.h,
+    include/linux/icmp.h, include/uapi/linux/icmp.h, include/linux/inetdevice.h]
+  size:
+    files: 140
+    bytes: 3246965
+    ch_files: 138
+    c_files: 100
+    h_files: 38
+    ch_loc: 120217
+    ch_nonblank_loc: 102775
+    ch_bytes: 3216622
+    ch_loc_share_pct: 0.337
+  top_dirs_by_ch_files:
+    net/ipv4: 105
+    include/net: 22
+    include/linux: 6
+    include/uapi/linux: 5
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-ipv6
+  group: net
+  description: IPv6.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [net/ipv6/, include/net/ipv6*.h, include/net/addrconf.h, include/net/ip6*.h, include/net/ndisc.h, include/linux/ipv6*.h,
+    include/uapi/linux/ipv6*.h, include/linux/in6.h, include/uapi/linux/in6.h, include/linux/icmpv6.h, include/uapi/linux/icmpv6.h]
+  size:
+    files: 93
+    bytes: 1929011
+    ch_files: 90
+    c_files: 72
+    h_files: 18
+    ch_loc: 76787
+    ch_nonblank_loc: 64715
+    ch_bytes: 1917088
+    ch_loc_share_pct: 0.215
+  top_dirs_by_ch_files:
+    net/ipv6: 74
+    include/net: 8
+    include/uapi/linux: 4
+    include/linux: 4
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-netlink
+  group: net
+  description: Netlink sockets and generic netlink.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [net/netlink/, include/net/netlink.h, include/net/genetlink.h, include/linux/netlink.h, include/uapi/linux/netlink.h,
+    include/uapi/linux/genetlink.h]
+  size:
+    files: 13
+    bytes: 262786
+    ch_files: 11
+    c_files: 4
+    h_files: 7
+    ch_loc: 9836
+    ch_nonblank_loc: 8460
+    ch_bytes: 262343
+    ch_loc_share_pct: 0.028
+  top_dirs_by_ch_files:
+    net/netlink: 6
+    include/net: 2
+    include/uapi/linux: 2
+    include/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-sched
+  group: net
+  description: 'Traffic control: qdiscs, classifiers, actions.'
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [net/sched/, include/net/sch_generic.h, include/net/pkt_*.h, include/net/act_api.h, include/net/tc_act/,
+    include/uapi/linux/pkt_*.h]
+  size:
+    files: 108
+    bytes: 1836705
+    ch_files: 106
+    c_files: 80
+    h_files: 26
+    ch_loc: 70900
+    ch_nonblank_loc: 59630
+    ch_bytes: 1804226
+    ch_loc_share_pct: 0.199
+  top_dirs_by_ch_files:
+    net/sched: 81
+    include/net/tc_act: 19
+    include/net: 4
+    include/uapi/linux: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-unix
+  group: net
+  description: Unix domain sockets.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [net/unix/, include/net/af_unix.h, include/uapi/linux/un.h]
+  size:
+    files: 10
+    bytes: 129737
+    ch_files: 8
+    c_files: 5
+    h_files: 3
+    ch_loc: 5385
+    ch_nonblank_loc: 4397
+    ch_bytes: 128500
+    ch_loc_share_pct: 0.015
+  top_dirs_by_ch_files:
+    net/unix: 6
+    include/net: 1
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-packet
+  group: net
+  description: AF_PACKET sockets.
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [net/packet/, include/uapi/linux/if_packet.h]
+  size:
+    files: 6
+    bytes: 141832
+    ch_files: 4
+    c_files: 2
+    h_files: 2
+    ch_loc: 5701
+    ch_nonblank_loc: 4863
+    ch_bytes: 140993
+    ch_loc_share_pct: 0.016
+  top_dirs_by_ch_files:
+    net/packet: 3
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-wireless
+  group: net
+  description: cfg80211 and mac80211.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [net/wireless/, net/mac80211/, include/net/cfg80211.h, include/net/mac80211.h, include/uapi/linux/nl80211.h,
+    include/linux/ieee80211*.h]
+  size:
+    files: 155
+    bytes: 5609996
+    ch_files: 144
+    c_files: 95
+    h_files: 49
+    ch_loc: 187230
+    ch_nonblank_loc: 160715
+    ch_bytes: 5573452
+    ch_loc_share_pct: 0.524
+  top_dirs_by_ch_files:
+    net/mac80211: 92
+    net/wireless: 39
+    include/linux: 10
+    include/net: 2
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-core
+  group: net
+  description: 'Networking core: sockets, sk_buff, netdevice, GRO, neighbour, rtnetlink, BPF socket filter, netns.'
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [net/core/, net/ethernet/, net/*.c, include/net/*.h, include/linux/skbuff*.h, include/linux/netdevice.h,
+    include/uapi/linux/netdevice.h, include/linux/net.h, include/uapi/linux/net.h, include/linux/socket.h, include/uapi/linux/socket.h,
+    include/linux/sockptr.h, include/uapi/linux/net_namespace.h, include/linux/rtnetlink.h, include/uapi/linux/rtnetlink.h,
+    include/linux/if_*.h, include/uapi/linux/if_*.h, include/linux/etherdevice.h, include/uapi/linux/if.h, include/uapi/linux/neighbour.h]
+  size:
+    files: 325
+    bytes: 4427144
+    ch_files: 323
+    c_files: 72
+    h_files: 251
+    ch_loc: 162625
+    ch_nonblank_loc: 139113
+    ch_bytes: 4425164
+    ch_loc_share_pct: 0.455
+  top_dirs_by_ch_files:
+    include/net: 184
+    net/core: 74
+    include/uapi/linux: 35
+    include/linux: 25
+    net: 4
+    net/ethernet: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: net-other
+  group: net
+  description: All other protocol families and net/ subdirectories (bluetooth, sunrpc, bridge, mptcp, ...).
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [net/, include/net/]
+  size:
+    files: 1129
+    bytes: 17652483
+    ch_files: 1003
+    c_files: 714
+    h_files: 289
+    ch_loc: 663363
+    ch_nonblank_loc: 559098
+    ch_bytes: 17531430
+    ch_loc_share_pct: 1.858
+  top_dirs_by_ch_files:
+    net/sunrpc: 64
+    net/batman-adv: 53
+    net/bluetooth: 48
+    net/tipc: 45
+    net/dsa: 44
+    net/rxrpc: 42
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: driver-core
+  group: drivers
+  description: 'Device model core: devices, drivers, buses, devres, platform bus, firmware loader, kobjects.'
+  kernel_code: true
+  first_ladder_rung: 2
+  paths: [drivers/base/, lib/kobject*.c, include/linux/kobject*.h, include/linux/kobj_map.h, include/linux/device.h,
+    include/linux/device/, include/linux/platform_device.h, include/linux/firmware.h, include/linux/property.h,
+    include/linux/fwnode.h]
+  size:
+    files: 123
+    bytes: 1679369
+    ch_files: 111
+    c_files: 87
+    h_files: 24
+    ch_loc: 61228
+    ch_nonblank_loc: 51819
+    ch_bytes: 1653270
+    ch_loc_share_pct: 0.171
+  top_dirs_by_ch_files:
+    drivers/base: 95
+    include/linux: 9
+    include/linux/device: 5
+    lib: 2
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-pci
+  group: drivers
+  description: PCI core and MSI.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [drivers/pci/, include/linux/pci*.h, include/uapi/linux/pci*.h]
+  size:
+    files: 288
+    bytes: 5202054
+    ch_files: 262
+    c_files: 213
+    h_files: 49
+    ch_loc: 183152
+    ch_nonblank_loc: 154639
+    ch_bytes: 5131900
+    ch_loc_share_pct: 0.513
+  top_dirs_by_ch_files:
+    drivers/pci: 241
+    include/linux: 18
+    include/uapi/linux: 3
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-tty
+  group: drivers
+  description: TTY layer and serial.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [drivers/tty/, include/linux/tty*.h, include/uapi/linux/tty*.h, include/linux/serial*.h, include/uapi/linux/serial*.h,
+    include/uapi/linux/termios.h]
+  size:
+    files: 255
+    bytes: 5397993
+    ch_files: 232
+    c_files: 187
+    h_files: 45
+    ch_loc: 190821
+    ch_nonblank_loc: 160875
+    ch_bytes: 4980324
+    ch_loc_share_pct: 0.534
+  top_dirs_by_ch_files:
+    drivers/tty: 214
+    include/linux: 12
+    include/uapi/linux: 6
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-char
+  group: drivers
+  description: Character device drivers, including the random number generator.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [drivers/char/, include/linux/random.h, include/uapi/linux/random.h, include/linux/miscdevice.h, include/linux/hw_random.h]
+  size:
+    files: 219
+    bytes: 2393993
+    ch_files: 203
+    c_files: 173
+    h_files: 30
+    ch_loc: 91609
+    ch_nonblank_loc: 76806
+    ch_bytes: 2328123
+    ch_loc_share_pct: 0.257
+  top_dirs_by_ch_files:
+    drivers/char: 199
+    include/linux: 3
+    include/uapi/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-input
+  group: drivers
+  description: Input subsystem.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [drivers/input/, include/linux/input*.h, include/uapi/linux/input*.h, include/linux/input/]
+  size:
+    files: 498
+    bytes: 5834217
+    ch_files: 474
+    c_files: 412
+    h_files: 62
+    ch_loc: 220720
+    ch_nonblank_loc: 182983
+    ch_bytes: 5671068
+    ch_loc_share_pct: 0.618
+  top_dirs_by_ch_files:
+    drivers/input: 455
+    include/linux/input: 16
+    include/uapi/linux: 2
+    include/linux: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-gpu
+  group: drivers
+  description: GPU and DRM drivers.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [drivers/gpu/, include/drm/, include/uapi/drm/]
+  size:
+    files: 8359
+    bytes: 617360138
+    ch_files: 7762
+    c_files: 3765
+    h_files: 3997
+    ch_loc: 8341390
+    ch_nonblank_loc: 7822527
+    ch_bytes: 614131659
+    ch_loc_share_pct: 23.36
+  top_dirs_by_ch_files:
+    drivers/gpu: 7567
+    include/drm: 99
+    include/uapi/drm: 34
+    include/drm/intel: 21
+    include/drm/display: 16
+    include/drm/ttm: 12
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-net
+  group: drivers
+  description: Network device drivers.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [drivers/net/]
+  size:
+    files: 6796
+    bytes: 150808982
+    ch_files: 6164
+    c_files: 3556
+    h_files: 2608
+    ch_loc: 5263442
+    ch_nonblank_loc: 4522437
+    ch_bytes: 150098830
+    ch_loc_share_pct: 14.74
+  top_dirs_by_ch_files:
+    drivers/net: 6164
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-media
+  group: drivers
+  description: Media (video4linux, DVB, RC) drivers.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [drivers/media/, include/media/, include/uapi/linux/videodev2.h]
+  size:
+    files: 3177
+    bytes: 44974041
+    ch_files: 2786
+    c_files: 1652
+    h_files: 1134
+    ch_loc: 1569699
+    ch_nonblank_loc: 1347313
+    ch_bytes: 44590179
+    ch_loc_share_pct: 4.396
+  top_dirs_by_ch_files:
+    drivers/media: 2674
+    include/media: 61
+    include/media/i2c: 35
+    include/media/drv-intf: 11
+    include/media/davinci: 2
+    include/media/tpg: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-scsi
+  group: drivers
+  description: SCSI core and drivers.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [drivers/scsi/, drivers/target/, include/scsi/, include/target/]
+  size:
+    files: 997
+    bytes: 32032902
+    ch_files: 896
+    c_files: 472
+    h_files: 424
+    ch_loc: 1101774
+    ch_nonblank_loc: 959534
+    ch_bytes: 31365158
+    ch_loc_share_pct: 3.086
+  top_dirs_by_ch_files:
+    drivers/scsi: 768
+    drivers/target: 79
+    include/scsi: 37
+    include/scsi/fc: 6
+    include/target: 3
+    include/target/iscsi: 3
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-usb
+  group: drivers
+  description: USB core and drivers.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [drivers/usb/, include/linux/usb*.h, include/uapi/linux/usb*.h, include/linux/usb/, include/uapi/linux/usb/]
+  size:
+    files: 962
+    bytes: 16744666
+    ch_files: 884
+    c_files: 562
+    h_files: 322
+    ch_loc: 603384
+    ch_nonblank_loc: 511073
+    ch_bytes: 16528308
+    ch_loc_share_pct: 1.69
+  top_dirs_by_ch_files:
+    drivers/usb: 790
+    include/linux/usb: 74
+    include/uapi/linux: 17
+    include/linux: 3
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-staging
+  group: drivers
+  description: Staging drivers.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [drivers/staging/]
+  size:
+    files: 1140
+    bytes: 8910324
+    ch_files: 1044
+    c_files: 388
+    h_files: 656
+    ch_loc: 306903
+    ch_nonblank_loc: 259568
+    ch_bytes: 8788665
+    ch_loc_share_pct: 0.859
+  top_dirs_by_ch_files:
+    drivers/staging: 1044
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: drivers-other
+  group: drivers
+  description: All other drivers/ subdirectories.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [drivers/]
+  size:
+    files: 15198
+    bytes: 236908517
+    ch_files: 13530
+    c_files: 10772
+    h_files: 2758
+    ch_loc: 8235492
+    ch_nonblank_loc: 7019287
+    ch_bytes: 232193569
+    ch_loc_share_pct: 23.064
+  top_dirs_by_ch_files:
+    drivers/clk: 1310
+    drivers/iio: 770
+    drivers/infiniband: 579
+    drivers/pinctrl: 574
+    drivers/accel: 546
+    drivers/crypto: 529
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: lib
+  group: lib
+  description: 'Generic library code: lists, rbtrees, xarray, IDR, rhashtable, kfifo, refcount, string, vsprintf,
+    iov_iter, scatterlist, sort, bitmaps.'
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [lib/, include/linux/list*.h, include/linux/rbtree*.h, include/linux/xarray.h, include/linux/idr.h, include/linux/kref.h,
+    include/linux/refcount*.h, include/linux/llist.h, include/linux/kfifo.h, include/linux/rhashtable*.h, include/linux/scatterlist.h,
+    include/linux/uio.h, include/uapi/linux/uio.h, include/linux/string*.h, include/uapi/linux/string*.h, include/linux/overflow.h,
+    include/linux/container_of.h, include/linux/err.h, include/linux/bitmap*.h, include/linux/bitops.h, include/linux/bits.h,
+    include/uapi/linux/bits.h, include/linux/hash*.h, include/uapi/linux/hash*.h, include/linux/sort.h, include/linux/list_sort.h,
+    include/linux/kstrtox.h, include/linux/sprintf.h, include/linux/radix-tree.h, include/linux/maple_tree.h, include/linux/plist.h,
+    include/linux/lockref.h, include/linux/iov_iter.h, include/linux/math*.h, include/linux/log2.h, include/linux/crc*.h,
+    include/linux/kernel.h, include/uapi/linux/kernel.h, include/linux/minmax.h, include/linux/atomic*.h, include/linux/percpu_counter.h,
+    include/linux/cpumask*.h, include/linux/nodemask*.h, include/linux/interval_tree*.h, include/linux/circ_buf.h,
+    include/linux/generic-radix-tree.h, include/linux/bug.h, include/linux/compiler*.h]
+  size:
+    files: 742
+    bytes: 8252031
+    ch_files: 665
+    c_files: 451
+    h_files: 214
+    ch_loc: 270694
+    ch_nonblank_loc: 240133
+    ch_bytes: 7836603
+    ch_loc_share_pct: 0.758
+  top_dirs_by_ch_files:
+    lib: 232
+    include/linux: 79
+    lib/raid: 69
+    lib/zstd: 56
+    lib/crc: 46
+    lib/tests: 42
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: arch-x86
+  group: arch
+  description: x86 architecture code.
+  kernel_code: true
+  first_ladder_rung: 3
+  paths: [arch/x86/]
+  size:
+    files: 1407
+    bytes: 13403968
+    ch_files: 1159
+    c_files: 582
+    h_files: 577
+    ch_loc: 433337
+    ch_nonblank_loc: 367538
+    ch_bytes: 12037681
+    ch_loc_share_pct: 1.214
+  top_dirs_by_ch_files:
+    arch/x86: 1159
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: arch-arm64
+  group: arch
+  description: arm64 architecture code.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [arch/arm64/]
+  size:
+    files: 3789
+    bytes: 33566120
+    ch_files: 509
+    c_files: 200
+    h_files: 309
+    ch_loc: 166353
+    ch_nonblank_loc: 141294
+    ch_bytes: 5310770
+    ch_loc_share_pct: 0.466
+  top_dirs_by_ch_files:
+    arch/arm64: 509
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: arch-other
+  group: arch
+  description: All other architectures.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [arch/]
+  size:
+    files: 13322
+    bytes: 76605139
+    ch_files: 7509
+    c_files: 3453
+    h_files: 4056
+    ch_loc: 1592160
+    ch_nonblank_loc: 1371261
+    ch_bytes: 44223454
+    ch_loc_share_pct: 4.459
+  top_dirs_by_ch_files:
+    arch/powerpc: 1263
+    arch/arm: 1248
+    arch/mips: 1212
+    arch/sh: 538
+    arch/sparc: 456
+    arch/s390: 449
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: virt-kvm
+  group: virt
+  description: KVM generic code.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [virt/, include/linux/kvm*.h, include/uapi/linux/kvm*.h, include/linux/vfio*.h, include/uapi/linux/vfio*.h,
+    include/kvm/]
+  size:
+    files: 38
+    bytes: 565023
+    ch_files: 33
+    c_files: 11
+    h_files: 22
+    ch_loc: 19625
+    ch_nonblank_loc: 16783
+    ch_bytes: 561885
+    ch_loc_share_pct: 0.055
+  top_dirs_by_ch_files:
+    virt/kvm: 14
+    include/linux: 7
+    include/kvm: 6
+    include/uapi/linux: 5
+    virt/lib: 1
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: sound
+  group: sound
+  description: ALSA sound subsystem.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [sound/, include/sound/, include/linux/sound*.h, include/uapi/linux/sound*.h]
+  size:
+    files: 3188
+    bytes: 52763525
+    ch_files: 2912
+    c_files: 1887
+    h_files: 1025
+    ch_loc: 1712933
+    ch_nonblank_loc: 1487960
+    ch_bytes: 52261373
+    ch_loc_share_pct: 4.797
+  top_dirs_by_ch_files:
+    sound/soc: 1736
+    sound/pci: 313
+    include/sound: 181
+    sound/usb: 117
+    sound/firewire: 109
+    sound/hda: 103
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: init
+  group: init
+  description: Boot-time initialization.
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [init/, include/linux/init.h, include/linux/initrd.h, include/linux/init_task.h, include/linux/start_kernel.h]
+  size:
+    files: 21
+    bytes: 209565
+    ch_files: 17
+    c_files: 11
+    h_files: 6
+    ch_loc: 5222
+    ch_nonblank_loc: 4527
+    ch_bytes: 133391
+    ch_loc_share_pct: 0.015
+  top_dirs_by_ch_files:
+    init: 13
+    include/linux: 4
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: include-common
+  group: include
+  description: Remaining shared headers in include/ not attributed to a subsystem (asm-generic, uapi, generic linux/
+    headers).
+  kernel_code: true
+  first_ladder_rung: null
+  paths: [include/]
+  size:
+    files: 4390
+    bytes: 26936678
+    ch_files: 4386
+    c_files: 0
+    h_files: 4386
+    ch_loc: 815217
+    ch_nonblank_loc: 726484
+    ch_bytes: 26933473
+    ch_loc_share_pct: 2.283
+  top_dirs_by_ch_files:
+    include/linux: 950
+    include/dt-bindings/clock: 541
+    include/uapi/linux: 487
+    include/linux/mfd: 244
+    include/linux/platform_data: 182
+    include/dt-bindings/reset: 155
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: tools
+  group: tools
+  description: Userspace tools, selftests and perf tool (not kernel code).
+  kernel_code: false
+  first_ladder_rung: null
+  paths: [tools/]
+  size:
+    files: 9329
+    bytes: 78488485
+    ch_files: 4891
+    c_files: 3649
+    h_files: 1242
+    ch_loc: 1387238
+    ch_nonblank_loc: 1180088
+    ch_bytes: 36914633
+    ch_loc_share_pct: 3.885
+  top_dirs_by_ch_files:
+    tools/testing: 3120
+    tools/perf: 801
+    tools/include: 252
+    tools/lib: 128
+    tools/arch: 100
+    tools/power: 77
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []
+- name: non-kernel
+  group: non-kernel
+  description: Build system, scripts, documentation, Rust, samples, licenses, top-level files (outside the C/H question
+    scope).
+  kernel_code: false
+  first_ladder_rung: null
+  paths: [scripts/, Documentation/, rust/, samples/, LICENSES/, certs/, usr/, '*']
+  size:
+    files: 12932
+    bytes: 68664417
+    ch_files: 379
+    c_files: 303
+    h_files: 76
+    ch_loc: 93099
+    ch_nonblank_loc: 79495
+    ch_bytes: 2322625
+    ch_loc_share_pct: 0.261
+  top_dirs_by_ch_files:
+    samples/bpf: 89
+    rust/helpers: 63
+    scripts/dtc: 30
+    scripts/kconfig: 27
+    scripts: 16
+    usr/dummy-include: 13
+  questions:
+    total: 0
+    single_subsystem: 0
+    multi_subsystem: 0
+    ids: []

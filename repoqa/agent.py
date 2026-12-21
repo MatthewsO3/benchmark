@@ -47,7 +47,7 @@ def parse_answerer(text: str) -> tuple[str, list]:
     """Parse the answerer's output into (verdict, evidence_list).
 
     The answerer is asked to emit a single JSON line
-    ``{"answer": "yes"|"no", "evidence": ["path:line", ...]}``. This parser is
+    ``{"answer": "yes"|"no", "evidence": ["path:from-to", ...]}``. This parser is
     deliberately lenient so a format slip never costs a valid verdict:
 
     1. Try to find and parse a JSON object; if it yields an ``answer`` that
@@ -58,7 +58,7 @@ def parse_answerer(text: str) -> tuple[str, list]:
 
     :param text: Raw answerer output.
     :return: ``(verdict, evidence)`` where verdict is ``"yes"``/``"no"``/``""``
-        (``""`` = invalid) and evidence is a list of ``"path:line"`` strings
+        (``""`` = invalid) and evidence is a list of ``"path:from-to"`` strings
         (possibly empty).
     """
     import json

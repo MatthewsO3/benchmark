@@ -1,0 +1,94 @@
+# Linux 7.2.9 subsystem ladder.
+#
+# Every rung asks the SAME 100 questions (all of them answerable inside rung 1),
+# while the indexed codebase grows from ~190k to ~1M to ~4M lines of C/H code.
+# Rungs are nested: each rung's subsystems are a superset of the previous one's.
+# Any change in accuracy or cost across rungs is caused by codebase size alone.
+#
+# Questions: linux-kernel-qa.jsonl. Subsystem file membership and per-subsystem
+# sizes: subsystems.yaml. size.* sums the subsystems' sizes (ch_* = .c/.h files
+# only); ch_loc_share_pct is relative to all kernel C/H code.
+- name: ladder_1
+  size:
+    files: 274
+    bytes: 5262374
+    ch_files: 258
+    c_files: 136
+    h_files: 122
+    ch_loc: 189484
+    ch_nonblank_loc: 165206
+    ch_bytes: 5211302
+    ch_loc_share_pct: 0.53
+  question_mix:
+    category:
+      complex_reasoning: 37
+      cross_subsystem: 29
+      local_fact: 34
+    expected:
+      'no': 50
+      'yes': 50
+  subsystems: [futex, kernel-process, fs-exec, ipc, vfs, mm-pagecache, fs-notify, security-core]
+  questions: [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20,
+    q21, q22, q23, q24, q25, q26, q27, q28, q29, q30, q31, q32, q33, q34, q35, q36, q37, q38, q39,
+    q40, q41, q42, q43, q44, q45, q46, q47, q48, q49, q50, q51, q52, q53, q54, q55, q56, q57, q58,
+    q59, q60, q61, q62, q63, q64, q65, q66, q67, q68, q69, q70, q71, q72, q73, q74, q75, q76, q77,
+    q78, q79, q80, q81, q82, q83, q84, q85, q86, q87, q88, q89, q90, q91, q92, q93, q94, q95, q96,
+    q97, q98, q99, q100]
+- name: ladder_2
+  size:
+    files: 1567
+    bytes: 29179961
+    ch_files: 1498
+    c_files: 777
+    h_files: 721
+    ch_loc: 1049260
+    ch_nonblank_loc: 901479
+    ch_bytes: 28927764
+    ch_loc_share_pct: 2.94
+  question_mix:
+    category:
+      complex_reasoning: 37
+      cross_subsystem: 29
+      local_fact: 34
+    expected:
+      'no': 50
+      'yes': 50
+  subsystems: [futex, kernel-process, fs-exec, ipc, vfs, mm-pagecache, mm-memcg, mm-reclaim, fs-notify, security-core,
+    mm-slab, driver-core, module, mm-page-alloc, dma-mapping, mm, mm-hugepage, fs-sysfs-kernfs, irq, cgroup, sched,
+    net-ipv4, net-unix, time, net-packet, block, net-core]
+  questions: [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20,
+    q21, q22, q23, q24, q25, q26, q27, q28, q29, q30, q31, q32, q33, q34, q35, q36, q37, q38, q39,
+    q40, q41, q42, q43, q44, q45, q46, q47, q48, q49, q50, q51, q52, q53, q54, q55, q56, q57, q58,
+    q59, q60, q61, q62, q63, q64, q65, q66, q67, q68, q69, q70, q71, q72, q73, q74, q75, q76, q77,
+    q78, q79, q80, q81, q82, q83, q84, q85, q86, q87, q88, q89, q90, q91, q92, q93, q94, q95, q96,
+    q97, q98, q99, q100]
+- name: ladder_3
+  size:
+    files: 8094
+    bytes: 114724627
+    ch_files: 7293
+    c_files: 4584
+    h_files: 2709
+    ch_loc: 4024500
+    ch_nonblank_loc: 3444568
+    ch_bytes: 110358474
+    ch_loc_share_pct: 11.27
+  question_mix:
+    category:
+      complex_reasoning: 37
+      cross_subsystem: 29
+      local_fact: 34
+    expected:
+      'no': 50
+      'yes': 50
+  subsystems: [futex, kernel-process, fs-exec, ipc, vfs, mm-pagecache, mm-memcg, mm-reclaim, fs-notify, security-core,
+    mm-slab, driver-core, module, mm-page-alloc, dma-mapping, mm, mm-hugepage, fs-sysfs-kernfs, irq, cgroup, sched,
+    net-ipv4, net-unix, time, net-packet, block, net-core, net-netlink, locking, fs-quota, security-keys, power,
+    fs-proc, lib, kernel-core, rcu, net-ipv6, crypto, drivers-char, fs-ext4, net-netfilter, security-selinux, bpf,
+    drivers-pci, net-sched, arch-x86, drivers-input, drivers-tty, net-other]
+  questions: [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20,
+    q21, q22, q23, q24, q25, q26, q27, q28, q29, q30, q31, q32, q33, q34, q35, q36, q37, q38, q39,
+    q40, q41, q42, q43, q44, q45, q46, q47, q48, q49, q50, q51, q52, q53, q54, q55, q56, q57, q58,
+    q59, q60, q61, q62, q63, q64, q65, q66, q67, q68, q69, q70, q71, q72, q73, q74, q75, q76, q77,
+    q78, q79, q80, q81, q82, q83, q84, q85, q86, q87, q88, q89, q90, q91, q92, q93, q94, q95, q96,
+    q97, q98, q99, q100]
