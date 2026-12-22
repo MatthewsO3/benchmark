@@ -173,6 +173,9 @@ def main() -> None:
     subsystems = L.load_subsystems(args.subsystems)
     subsystems_ordered = L.load_subsystems_ordered(args.subsystems)
     rung = L.get_rung(args.ladder, args.rung)
+    if not os.path.isdir(config.TARGET_REPO):
+        raise SystemExit(f"TARGET_REPO {config.TARGET_REPO!r} is not a directory. "
+                         "Set it in .env or on the command line.")
     if args.prescoped:
         # The tree already IS the rung (obfuscated/renamed paths): scope to
         # every source file present, since subsystems.yaml patterns cannot
@@ -185,6 +188,14 @@ def main() -> None:
     rung_questions = L.filter_questions(all_questions, rung)
     if args.limit is not None:
         rung_questions = rung_questions[:args.limit]
+
+    # Fail fast on an empty scope: every tool would search nothing and the
+    # whole cell (hours of API calls) would be meaningless. Typical cause: a
+    # wrong TARGET_REPO (e.g. a stale .env value not overridden on the CLI).
+    if not scope_files:
+        raise SystemExit(f"rung {rung['name']!r} resolved to 0 source files under "
+                         f"TARGET_REPO={config.TARGET_REPO!r}. Check TARGET_REPO "
+                         "(and --prescoped for an obfuscated ladder tree).")
 
     rung_size = rung.get("size", {})
     out_dir = args.out_dir or os.path.join("logs", os.path.splitext(

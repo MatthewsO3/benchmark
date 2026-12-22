@@ -256,6 +256,8 @@ class ZoektIndex:
             try:
                 log.info("zoekt: staging sources for %s ...", repo)
                 self._count = self._stage(repo, stage_root)
+                if not self._count:
+                    raise RuntimeError(f"no source files in scope under {repo}")
                 command = [indexer, "-index", index_dir,
                            "-file_limit", str(_FILE_LIMIT),
                            "-max_trigram_count", str(_MAX_TRIGRAMS),
@@ -385,6 +387,9 @@ class ZoektIndex:
         try:
             self.ensure_server()
         except Exception as exc:  # noqa: BLE001
+            # Sticky until the next warmup/reset: otherwise every query would
+            # re-run the failed index build (seconds to minutes each).
+            self._unavailable = self._unavailable or str(exc)
             log.warning("zoekt: unavailable (%s)", exc)
             return f"zoekt unavailable: {exc}"
 

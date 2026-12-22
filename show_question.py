@@ -206,7 +206,8 @@ def main() -> None:
     parser.add_argument("question_id", help="question id to render, e.g. q21")
     parser.add_argument("jsonl", help="path to the .jsonl run file")
     parser.add_argument("--tool", default=None,
-                        help="restrict to a single tool (grep_tool/lsp_tool/rag_tool/shell_tool)")
+                        help="restrict to a single tool, for run files that mix "
+                             "several tools (e.g. zoekt_tool, lsp_tool)")
     parser.add_argument("--out", "-o", default=None, dest="out_path",
                         help="output .md path (default: next to the JSONL)")
     args = parser.parse_args()
