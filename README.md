@@ -16,13 +16,14 @@ Tools benchmarked (`repoqa/tools/`):
 
 | tool | kind | what it is |
 |------|------|------------|
-| `grep_tool` | lexical, online | GNU `grep -rni`, live scan, no index |
+| `grep_tool` | lexical, online | GNU `grep -rni`, live scan, no index (kept, but not in the planned runs) |
 | `rg_index_tool` | lexical, indexed | ripgrep over a prebuilt file list (warmup builds the index) |
+| `zoekt_tool` | lexical, indexed | Zoekt trigram content index + local `zoekt-webserver` (warmup builds and loads it) |
 | `lsp_tool` | semantic | clangd `workspace/symbol` (+ `didOpen` fallback) for C/C++ |
 | `rag_tool` | semantic | Qdrant (embedded, on-disk) + MiniLM embeddings |
 | `shell_tool` | agentic | sandboxed read-only shell (`cat`/`head`/`tail`/…, pipes & chaining) |
 
-The search tools (`grep`/`rg_index`/`lsp`/`rag`) are additionally offered a
+The search tools (`grep`/`rg_index`/`zoekt`/`lsp`/`rag`) are additionally offered a
 shared `read_file` tool so the model can open files their results point to.
 `shell_tool` is not — it can already read files natively.
 
@@ -31,6 +32,9 @@ shared `read_file` tool so the model can open files their results point to.
 ```bash
 uv sync                 # installs deps incl. the `clangd` wheel for lsp_tool
 cp .env.example .env     # then edit .env (see below)
+# zoekt_tool needs the Zoekt binaries (Go >= the version zoekt's go.mod asks for):
+go install github.com/sourcegraph/zoekt/cmd/zoekt-index@latest
+go install github.com/sourcegraph/zoekt/cmd/zoekt-webserver@latest
 ```
 
 Edit `.env`:
@@ -202,6 +206,11 @@ uv run python -c "import json; [print(r['id']) for l in open('logs/ladder_fixed/
 | `ANSWERER_MAX_TOKENS` | `2048` | cap on answerer *output* tokens |
 | `ANSWERER_ENABLE_THINKING` | `0` | allow the answerer to emit `<think>` (off: avoids blank answers) |
 | `EMBED_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | RAG embedding model |
+| `ZOEKT_BIN_DIR` | — | dir holding `zoekt-index`/`zoekt-webserver` (else `PATH`, then `~/go/bin`) |
+| `ZOEKT_CTAGS` | `auto` | `auto`/`require`/`off`: universal-ctags at index time (needed for `sym:` queries) |
+| `ZOEKT_FILE_LIMIT` / `ZOEKT_MAX_TRIGRAMS` | 64 MiB / 10M | raised from Zoekt's 2 MiB / 20000 so it indexes the same files ripgrep searches |
+| `ZOEKT_MAX_DOCS` | `50` | max files returned per query |
+| `KOBF_MANIFEST` | auto | kobf `manifest.json` used by `lsp_tool` to find the renamed include dirs (default: `TARGET_REPO/../manifest.json`) |
 
 ## Notes
 

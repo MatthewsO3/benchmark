@@ -70,6 +70,38 @@ _PREINDEX_SETTLE_MAX_S = float(os.getenv("LSP_PREINDEX_SETTLE_MAX_S", "600"))
 _PREINDEX_MAX_OPEN = int(os.getenv("LSP_PREINDEX_MAX_OPEN", "2000"))
 
 
+class _IgnoreNotifications(dict):
+    """``notify_callbacks`` mapping that accepts every server notification.
+
+    pylspclient checks ``method in notify_callbacks`` and otherwise prints a
+    line to stdout; this mapping claims every method and maps it to a no-op.
+    """
+
+    def __contains__(self, key) -> bool:
+        return True
+
+    def __getitem__(self, key):
+        return lambda params: None
+
+
+#: C tag keywords a model often prefixes to a symbol ("struct sk_buff"). clangd's
+#: workspace/symbol indexes the bare name, so the keyword makes the query miss.
+_TAG_PREFIXES = ("struct ", "union ", "enum ")
+
+
+def _normalize_symbol(symbol: str) -> str:
+    """Strip whitespace and a leading ``struct``/``union``/``enum`` keyword.
+
+    :param symbol: The raw symbol argument from the model.
+    :return: The bare identifier to query.
+    """
+    symbol = (symbol or "").strip()
+    for prefix in _TAG_PREFIXES:
+        if symbol.startswith(prefix):
+            return symbol[len(prefix):].strip()
+    return symbol
+
+
 def _find_clangd():
     """Locate a clangd executable, preferring PATH then the active venv.
 
@@ -136,6 +168,17 @@ def _definition_snippet(abs_path: str, line: int, *, max_lines: int = _MAX_SNIPP
     start = line
     end = line + 1
 
+    # Preprocessor directive (``#define``): it ends at the first line WITHOUT a
+    # trailing backslash. Without this, a one-line ``#define FOO 1`` (no ';'
+    # and no '{') fell through to the scan below and returned up to
+    # ``max_lines`` of unrelated code that happened to follow it.
+    if lines[start].lstrip().startswith("#"):
+        scan = start
+        while (scan + 1 < total and (scan - start) < max_lines - 1
+               and lines[scan].rstrip().endswith("\\")):
+            scan += 1
+        return "".join(lines[start:scan + 1]).rstrip()
+
     # Phase 1: find the first '{' at or after the start line (the body opener),
     # unless the statement terminates first with ';' (a prototype/declaration)
     # or is a line-continued macro.
@@ -171,28 +214,91 @@ def _definition_snippet(abs_path: str, line: int, *, max_lines: int = _MAX_SNIPP
     return "".join(lines[start:end]).rstrip()
 
 
+#: The kernel's main include roots, as ORIGINAL (un-obfuscated) repo-relative
+#: paths. On an obfuscated tree these directories are renamed; see
+#: :func:`_resolve_include_dirs`.
+_KERNEL_INCLUDE_DIRS = [
+    "include",
+    "include/uapi",
+    "arch/x86/include",
+    "arch/x86/include/uapi",
+    "arch/x86/include/generated",
+    "arch/x86/include/generated/uapi",
+    "include/generated",
+]
+
+
+def _find_kobf_manifest(repo: str):
+    """Locate the kobf ``manifest.json`` (original rel path -> obfuscated rel path).
+
+    ``kobf.py`` writes it to ``<out>/L<n>/manifest.json``, and a ladder tree is
+    ``<out>/L<n>/ladder<k>`` (or ``<out>/L<n>/full``), so the manifest normally
+    sits in ``TARGET_REPO``'s parent. ``KOBF_MANIFEST`` overrides the lookup.
+
+    :param repo: Absolute path to the target tree.
+    :return: Path to the manifest, or ``None`` (un-obfuscated tree).
+    """
+    override = os.getenv("KOBF_MANIFEST")
+    if override:
+        return override if os.path.isfile(override) else None
+    for candidate in (os.path.join(repo, "manifest.json"),
+                      os.path.join(os.path.dirname(repo), "manifest.json")):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _resolve_include_dirs(repo: str) -> list:
+    """Return the kernel include roots as they are named in THIS tree.
+
+    On an obfuscated tree (kobf level >= 1) ``include/`` and
+    ``arch/x86/include/`` are renamed, so the hard-coded original names match
+    nothing and clangd silently lost every ``-I`` root. kobf renames each path
+    component independently, so the obfuscated name of a directory ``D`` is the
+    first ``len(D.split('/'))`` components of the obfuscated path of any file
+    under ``D``; the manifest gives exactly that mapping. Without a manifest
+    the original names are used unchanged (level 0 / real kernel).
+
+    :param repo: Absolute path to the target tree.
+    :return: Repo-relative include directories (not yet existence-checked).
+    """
+    manifest_path = _find_kobf_manifest(repo)
+    if not manifest_path:
+        return list(_KERNEL_INCLUDE_DIRS)
+    import json as _json
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = _json.load(handle)
+    except (OSError, ValueError) as exc:
+        log.warning("LSP: could not read kobf manifest %s (%s); using original "
+                    "include dir names", manifest_path, exc)
+        return list(_KERNEL_INCLUDE_DIRS)
+    mapped = []
+    for orig in _KERNEL_INCLUDE_DIRS:
+        depth = len(orig.split("/"))
+        prefix = orig + "/"
+        new = next((new_rel for old_rel, new_rel in manifest.items()
+                    if old_rel.startswith(prefix)), None)
+        mapped.append("/".join(new.split("/")[:depth]) if new else orig)
+    log.info("LSP: include roots mapped via %s: %s", manifest_path,
+             dict(zip(_KERNEL_INCLUDE_DIRS, mapped)))
+    return mapped
+
+
 def _kernel_include_flags(repo: str) -> list:
     """Return the kernel's canonical include/define flags (shared helper).
 
     The base compile flags used both for clangd's ``fallbackFlags`` and for each
     entry of the synthetic ``compile_commands.json``: the kernel's main include
     roots, the C standard, and ``-D__KERNEL__``. Only directories that actually
-    exist in this checkout are added as ``-I``.
+    exist in this checkout are added as ``-I``. On an obfuscated tree the
+    include roots are translated to their renamed paths first.
 
     :param repo: Absolute path to the kernel checkout root.
     :return: A list of ``-std``/``-D``/``-I`` flags.
     """
-    candidate_includes = [
-        "include",
-        "include/uapi",
-        "arch/x86/include",
-        "arch/x86/include/uapi",
-        "arch/x86/include/generated",
-        "arch/x86/include/generated/uapi",
-        "include/generated",
-    ]
     flags = ["-std=gnu11", "-D__KERNEL__", "-nostdinc"]
-    for rel in candidate_includes:
+    for rel in _resolve_include_dirs(repo):
         path = os.path.join(repo, rel)
         if os.path.isdir(path):
             flags.append(f"-I{path}")
@@ -322,7 +428,17 @@ class LspServer:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         rpc = JsonRpcEndpoint(self._process.stdin, self._process.stdout)
-        endpoint = LspEndpoint(rpc, timeout=_LSP_TIMEOUT)
+        # notify_callbacks: clangd pushes a textDocument/publishDiagnostics for
+        # every opened file; pylspclient PRINTS "Notify method not found" to
+        # stdout for each unhandled notification, flooding the run .out log
+        # (thousands of lines at warmup). Swallow all notifications instead.
+        endpoint = LspEndpoint(rpc, notify_callbacks=_IgnoreNotifications(),
+                               timeout=_LSP_TIMEOUT)
+        # The reader is a threading.Thread blocked on clangd's stdout. As a
+        # non-daemon thread it is joined at interpreter shutdown BEFORE atexit
+        # handlers run, so the atexit close() below never got to terminate
+        # clangd and the process hung at exit. Daemonize it.
+        endpoint.daemon = True
         self._client = LspClient(endpoint)
 
         root_uri = f"file://{repo}"
@@ -475,7 +591,11 @@ class LspServer:
         """
         repo = os.path.abspath(config.TARGET_REPO)
         from ..ladder import in_scope
-        command = ["rg", "-l", "-w", "--no-messages"]
+        # -F: the symbol is a literal identifier, not a regex. --sort=path:
+        # without it ripgrep's parallel walk returns files in a different order
+        # on every run, so WHICH 5 candidates got opened (and therefore whether
+        # the retry found the symbol) was nondeterministic across re-runs.
+        command = ["rg", "-l", "-w", "-F", "--sort=path", "--no-messages"]
         for glob in config.SOURCE_GLOBS:
             command += ["-g", glob]
         command += ["-e", symbol, repo]
@@ -496,8 +616,9 @@ class LspServer:
         from .common import walk_repo
         import re
         rx = re.compile(rf"\b{re.escape(symbol)}\b")
+        # Python fallback: walk in sorted order so it is deterministic too.
         hits = []
-        for path in walk_repo(repo):
+        for path in sorted(walk_repo(repo)):
             if not in_scope(path):
                 continue
             try:
@@ -523,6 +644,10 @@ class LspServer:
             log.warning("LSP: server start failed (%s)", exc)
             return f"lsp unavailable: {exc}"
 
+        symbol = _normalize_symbol(symbol)
+        if not symbol:
+            return "symbol not found"
+
         try:
             hits = self._query_or_raise(symbol)
         except TimeoutError:
@@ -533,7 +658,12 @@ class LspServer:
             log.warning("LSP: workspace/symbol for %r errored: %s", symbol, exc)
             return f"lsp query error: {exc}"
 
-        if not hits:
+        # workspace/symbol is a FUZZY match: querying "foo_bar" also returns
+        # "foo_bar_baz", "do_foo_bar", ... So "no hits" was the wrong miss test:
+        # when the wanted symbol's file was not indexed yet but some fuzzy
+        # neighbour was, the force-index fallback never ran and the model got
+        # only the neighbours. Treat "no EXACT-name hit" as the miss.
+        if not _has_exact(hits, symbol):
             # Background index may not have reached this symbol's file yet.
             # Force-index the files that lexically mention it (didOpen), let
             # clangd settle briefly, then retry the semantic query. This keeps
@@ -548,7 +678,8 @@ class LspServer:
                 import time
                 time.sleep(_INDEX_SETTLE_S)
                 try:
-                    hits = self._query_or_raise(symbol)
+                    # Keep the first (fuzzy) hits if the retry returns nothing.
+                    hits = self._query_or_raise(symbol) or hits
                 except TimeoutError:
                     log.warning("LSP: retry workspace/symbol for %r timed out "
                                 "after %.0fs", symbol, _LSP_TIMEOUT)
@@ -563,6 +694,10 @@ class LspServer:
 
         from ..ladder import active_scope, in_scope
         scoped = active_scope() is not None
+        # Exact-name hits first (stable, so clangd's ranking is kept within
+        # each group); otherwise fuzzy neighbours can fill the _MAX_HITS cap
+        # ahead of the symbol that was actually asked for.
+        hits = sorted(hits, key=lambda h: _get(h, "name", "") != symbol)
         blocks = []
         for hit in hits:
             if len(blocks) >= _MAX_HITS:
@@ -645,6 +780,16 @@ def _rel_to_repo(path: str) -> str:
     except ValueError:
         pass
     return path
+
+
+def _has_exact(hits, symbol: str) -> bool:
+    """Return whether any ``workspace/symbol`` hit is named exactly ``symbol``.
+
+    :param hits: SymbolInformation dicts/objects from clangd.
+    :param symbol: The queried identifier.
+    :return: ``True`` if at least one hit's ``name`` equals ``symbol``.
+    """
+    return any(_get(hit, "name") == symbol for hit in hits or [])
 
 
 def _get(obj, key, default=None):

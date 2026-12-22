@@ -12,6 +12,7 @@ __pycache__/
 /kernel
 .qdrant_cache/
 .rg_index_cache/
+.zoekt_cache/
 /logs
 ladder.json
 

@@ -13,6 +13,7 @@ import logging
 from .. import config
 from .grep import grep_tool
 from .rg_index import rg_index_tool, rg_index
+from .zoekt import zoekt_tool, zoekt_index
 from .lsp import lsp_tool, lsp_server
 from .rag import rag_tool, rag_index
 from .shell import shell_tool
@@ -22,8 +23,10 @@ log = logging.getLogger("repoqa.tools")
 
 #: All benchmarked (primary) tools, in display order. Two lexical conditions:
 #: ``grep_tool`` (online GNU grep, live scan) and ``rg_index_tool`` (ripgrep over
-#: a prebuilt file index); plus semantic LSP, semantic RAG, and the shell.
-ALL_TOOLS = [grep_tool, rg_index_tool, lsp_tool, rag_tool, shell_tool]
+#: a prebuilt file index); ``zoekt_tool`` (trigram content index); plus semantic
+#: LSP, semantic RAG, and the shell. ``grep_tool`` stays registered but is not
+#: part of the planned runs any more (Zoekt replaces it).
+ALL_TOOLS = [grep_tool, rg_index_tool, zoekt_tool, lsp_tool, rag_tool, shell_tool]
 #: Names of all benchmarked (primary) tools.
 TOOL_NAMES = [t.name for t in ALL_TOOLS]
 
@@ -33,7 +36,7 @@ SHARED_READ_TOOL = read_file
 #: Which primary tools additionally get the shared read tool. ``shell_tool`` is
 #: excluded: it can already read files natively, so adding read_file would
 #: double-count the same capability and blur its metrics.
-_TOOLS_WITH_READ = {"grep_tool", "rg_index_tool", "lsp_tool", "rag_tool"}
+_TOOLS_WITH_READ = {"grep_tool", "rg_index_tool", "zoekt_tool", "lsp_tool", "rag_tool"}
 
 _BY_NAME = {t.name: t for t in ALL_TOOLS}
 
@@ -127,6 +130,27 @@ def warmup(name: str) -> dict:
         if lst and _os.path.exists(lst):
             rec["index_size_bytes"] = _os.path.getsize(lst)
         rec["status"] = "reused" if cached else "built"
+    elif name == "zoekt_tool":
+        zoekt_index.reset()
+        try:
+            cached = zoekt_index.is_built(zoekt_index.index_dir(config.TARGET_REPO))
+        except Exception:  # noqa: BLE001
+            cached = False
+        try:
+            zoekt_index.build()
+            rec["build_time_s"] = round(_time.perf_counter() - start, 3)
+            rec["unit"] = "files"
+            rec["index_size_items"] = zoekt_index._count or None
+            rec["index_size_bytes"] = zoekt_index._bytes or None
+            rec["status"] = "reused" if cached else "built"
+            # Webserver start + shard loading is timed separately so
+            # build_time_s stays comparable with the other indexed tools.
+            server_start = _time.perf_counter()
+            zoekt_index.ensure_server()
+            rec["server_start_s"] = round(_time.perf_counter() - server_start, 3)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("zoekt warmup failed (%s)", exc)
+            rec.update(status="error", build_time_s=round(_time.perf_counter() - start, 3))
     elif name == "lsp_tool":
         try:
             lsp_server.ensure_started()

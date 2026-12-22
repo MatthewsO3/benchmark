@@ -131,8 +131,10 @@ def main() -> None:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--rung", required=True,
                         help="rung name from the ladder file, e.g. ladder_1")
-    parser.add_argument("--tools", nargs="+", default=["grep_tool"],
-                        help="which tools/conditions to run (default: grep_tool). "
+    parser.add_argument("--tools", nargs="+", default=["zoekt_tool"],
+                        help="which tools/conditions to run (default: zoekt_tool; "
+                             "grep_tool is still available but not part of the "
+                             "planned runs). "
                              "A single tool is one cell; join two with '+' to run "
                              "a PAIR condition where the model may use both plus "
                              "read_file, e.g. grep_tool+lsp_tool")
