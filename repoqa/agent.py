@@ -20,6 +20,7 @@ from .llm import LLMClient, apply_cache_mode
 from .transcript import Transcript
 from .usage import TokenUsage
 from .tools import get_tool, get_secondary_tools
+from .tools.read import parse_read_output
 
 log = logging.getLogger("repoqa.agent")
 
@@ -243,6 +244,7 @@ def answer_question(*, question: str, tool_name, client: LLMClient,
     rounds_used = 0
     tool_time_s = 0.0  # cumulative LOCAL tool execution time (excludes LLM API)
     rounds_log = []  # structured per-round detail for the JSONL record
+    reads = []  # [path, first, last] returned by each read_file call, in order
     tool_calls = 0  # total tool calls across the open loop (task 3)
     tool_call_counts = {}      # per-tool call count (task 3)
     tool_call_time_s = {}      # per-tool cumulative local time (task 4)
@@ -336,6 +338,14 @@ def answer_question(*, question: str, tool_name, client: LLMClient,
             tool_call_time_s[called_name] = round(
                 tool_call_time_s.get(called_name, 0.0) + round_tool_time, 4)
         round_entry["tool_output"] = round_output
+        # Which lines the agent actually saw, for gold-context scoring
+        # (score_evidence.py "reads"). Parsed from the output, not the args:
+        # the window is capped/clipped, so the request is not what came back.
+        if called_name == "read_file" and "tool_error" not in round_entry:
+            read_range = parse_read_output(round_output)
+            if read_range:
+                round_entry["read_range"] = read_range
+                reads.append(read_range)
         rounds_log.append(round_entry)
         tool_output_parts.append(f"[round {round_no}] {round_output}")
 
@@ -439,6 +449,7 @@ def answer_question(*, question: str, tool_name, client: LLMClient,
             "answerer_system": answerer.system_prompt,
         },
         "rounds": rounds_log,
+        "reads": reads,
         "answerer": {
             "context": answerer.context,
             "output": answerer.text,

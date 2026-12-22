@@ -100,6 +100,31 @@ def _find_bin(name: str):
     return None
 
 
+def _ctags_command():
+    """Return the universal-ctags binary zoekt-index should use, or ``None``.
+
+    zoekt-index only looks for ``CTAGS_COMMAND`` or a binary literally named
+    ``universal-ctags``. Debian/Ubuntu install Universal Ctags as plain
+    ``ctags``, so without this ``sym:`` queries silently match nothing.
+
+    :return: Path to a Universal Ctags binary, or ``None`` if none is found.
+    """
+    if os.getenv("CTAGS_COMMAND"):
+        return os.getenv("CTAGS_COMMAND")
+    for name in ("universal-ctags", "ctags"):
+        path = shutil.which(name)
+        if not path:
+            continue
+        try:
+            version = subprocess.run([path, "--version"], capture_output=True,
+                                     text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if "Universal Ctags" in version:
+            return path
+    return None
+
+
 def _free_port() -> int:
     """Return a TCP port that is free on 127.0.0.1 right now."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -150,7 +175,7 @@ class ZoektIndex:
         digest = hashlib.sha256()
         digest.update(",".join(config.SOURCE_EXTENSIONS).encode())
         digest.update(f"file_limit={_FILE_LIMIT};trigrams={_MAX_TRIGRAMS};"
-                      f"ctags={_CTAGS}".encode())
+                      f"ctags={_CTAGS}:{_ctags_command() if _CTAGS != 'off' else ''}".encode())
         label = active_label()
         if label:
             digest.update(f"scope={label}".encode())
@@ -235,14 +260,26 @@ class ZoektIndex:
                            "-file_limit", str(_FILE_LIMIT),
                            "-max_trigram_count", str(_MAX_TRIGRAMS),
                            "-parallelism", str(_PARALLELISM)]
+                env = dict(os.environ)
                 if _CTAGS == "off":
                     command.append("-disable_ctags")
-                elif _CTAGS == "require":
-                    command.append("-require_ctags")
+                else:
+                    ctags = _ctags_command()
+                    if ctags:
+                        env["CTAGS_COMMAND"] = ctags
+                    elif _CTAGS == "require":
+                        raise RuntimeError("ZOEKT_CTAGS=require but no Universal "
+                                           "Ctags found (apt install universal-ctags)")
+                    else:
+                        log.warning("zoekt: no Universal Ctags found; sym: queries "
+                                    "will match nothing")
+                    if _CTAGS == "require":
+                        command.append("-require_ctags")
                 command.append(os.path.join(stage_root, _REPO_NAME))
-                log.info("zoekt: building index (%d files) -> %s", self._count, index_dir)
+                log.info("zoekt: building index (%d files, ctags=%s) -> %s",
+                         self._count, env.get("CTAGS_COMMAND", "none"), index_dir)
                 completed = subprocess.run(command, capture_output=True, text=True,
-                                           encoding="utf-8", errors="replace")
+                                           encoding="utf-8", errors="replace", env=env)
                 if completed.returncode != 0:
                     shutil.rmtree(index_dir, ignore_errors=True)
                     raise RuntimeError("zoekt-index failed: "

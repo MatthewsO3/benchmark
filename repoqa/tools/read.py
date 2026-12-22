@@ -16,6 +16,7 @@ Like the shell sandbox, every path is confined to :data:`config.TARGET_REPO`
 bounded: at most :data:`_MAX_LINES` lines per call.
 """
 import os
+import re
 
 from langchain_core.tools import tool
 
@@ -108,6 +109,37 @@ def read_path(path: str, start_line: int = 1, end_line: int = None) -> str:
     if len(body) > _MAX_OUTPUT_CHARS:
         body = body[:_MAX_OUTPUT_CHARS] + "\n... (truncated)"
     return body or "(empty range)"
+
+
+#: A numbered output line of :func:`read_path`: ``<rel path>:<line>:<text>``.
+_NUMBERED_LINE = re.compile(r"^(?P<path>[^\n]+?):(?P<line>\d+):")
+
+
+def parse_read_output(text: str):
+    """Return the line range a :func:`read_path` call actually returned.
+
+    Parsed from the output rather than taken from the arguments, because the
+    returned window can differ from the request: it is capped at
+    :data:`_MAX_LINES` lines, clipped at end of file and possibly cut by the
+    character cap. Used by the harness to record which lines the agent saw,
+    for comparison with the dataset's gold context.
+
+    :param text: The output of a ``read_file`` call.
+    :return: ``[path, first_line, last_line]`` (1-based, inclusive; ``path``
+        repo-relative as printed), or ``None`` for an error / empty read.
+    """
+    path, numbers = None, []
+    for line in (text or "").splitlines():
+        match = _NUMBERED_LINE.match(line)
+        if not match:
+            continue
+        if path is None:
+            path = match.group("path")
+        if match.group("path") == path:
+            numbers.append(int(match.group("line")))
+    if path is None:
+        return None
+    return [path, min(numbers), max(numbers)]
 
 
 @tool
